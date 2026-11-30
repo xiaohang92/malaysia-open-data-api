@@ -1,11 +1,11 @@
-.PHONY: help up down reset-db gen-api gen-model fmt-api run test smoke
+.PHONY: help up down reset-db gen-api gen-model fmt-api run test test-integration smoke
 
 # goctl model 的输入：sql/ 顶层里不含 "goctl:skip" 标记的文件（联合主键等 goctl 不支持的表手写 model）
 MODEL_SQL := $(shell grep -L 'goctl:skip' sql/*.sql 2>/dev/null)
 STYLE := go_zero
 
 help:
-	@echo "up | down | reset-db | gen-api | gen-model | fmt-api | run | test | smoke"
+	@echo "up | down | reset-db | gen-api | gen-model | fmt-api | run | test | test-integration | smoke"
 
 up:
 	docker compose up -d
@@ -31,6 +31,9 @@ run:
 
 test:
 	go vet ./... && go test ./...
+
+test-integration:
+	go test -tags=integration ./internal/model -count=1
 
 smoke:               ## 服务已启动时的冒烟测试
 	curl -fsS localhost:8888/v1/health && echo
