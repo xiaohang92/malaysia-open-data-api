@@ -5,7 +5,10 @@ package fuel
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
+	"github.com/xiaohang92/malaysia-open-data-api/internal/domain"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/svc"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/types"
 
@@ -28,7 +31,67 @@ func NewFuelLatestLogic(ctx context.Context, svcCtx *svc.ServiceContext) *FuelLa
 }
 
 func (l *FuelLatestLogic) FuelLatest(req *types.FuelLatestReq) (resp *types.FuelLatestResp, err error) {
-	// todo: add your logic here and delete this line
+	if req == nil {
+		return nil, fmt.Errorf("missing request")
+	}
+	series := req.Series
+	if series == "" {
+		series = "level"
+	}
+	if !domain.IsSeriesType(series) {
+		return nil, fmt.Errorf("unknown series %q", series)
+	}
+	fuelCodes, err := requestedFuelCodes(req.Fuel)
+	if err != nil {
+		return nil, err
+	}
+	date, err := l.svcCtx.FuelPriceModel.LatestDate(l.ctx, series, fuelCodes)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := l.svcCtx.FuelPriceModel.ListByDate(l.ctx, date, series, fuelCodes)
+	if err != nil {
+		return nil, err
+	}
+	pricesByCode := make(map[string]float64, len(rows))
+	for _, row := range rows {
+		pricesByCode[row.FuelCode] = row.ValueRm
+	}
+	prices := make([]types.FuelPrice, 0, len(rows))
+	for _, code := range fuelCodes {
+		if value, ok := pricesByCode[code]; ok {
+			prices = append(prices, types.FuelPrice{Fuel: code, ValueRm: value})
+		}
+	}
+	meta, err := fuelMeta(l.ctx, l.svcCtx)
+	if err != nil {
+		return nil, err
+	}
+	return &types.FuelLatestResp{EffectiveDate: date.Format("2006-01-02"), Series: series, Prices: prices, Meta: meta}, nil
+}
 
-	return
+func requestedFuelCodes(value string) ([]string, error) {
+	all := domain.FuelCodes()
+	if value == "" {
+		codes := make([]string, 0, len(all))
+		for _, item := range all {
+			codes = append(codes, item.Code)
+		}
+		return codes, nil
+	}
+	requested := make(map[string]struct{})
+	for _, raw := range strings.Split(value, ",") {
+		code := strings.TrimSpace(raw)
+		if !domain.IsFuelCode(code) {
+			return nil, fmt.Errorf("unknown fuel code %q", code)
+		}
+		requested[code] = struct{}{}
+	}
+	codes := make([]string, 0, len(requested))
+	for _, item := range all {
+		if _, ok := requested[item.Code]; ok {
+			codes = append(codes, item.Code)
+		}
+	}
+	return codes, nil
 }

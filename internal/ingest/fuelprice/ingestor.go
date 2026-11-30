@@ -27,7 +27,7 @@ type previousRunReader interface {
 	LatestSuccessfulForDataset(context.Context, string) (*model.IngestRun, error)
 }
 
-func NewIngestor(cfg config.FuelpriceConfig, prices model.FuelPriceModel, runs model.IngestRunModel) *Ingestor {
+func NewIngestor(cfg config.FuelpriceConfig, prices storeModel, runs previousRunReader) *Ingestor {
 	return newIngestor(NewFetcher(cfg), prices, runs)
 }
 
