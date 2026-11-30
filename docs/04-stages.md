@@ -13,9 +13,9 @@ CURRENT_STAGE: 1
 **目标**：一个 go-zero api 服务，自带定时抓取，MySQL 存储，4 个接口可用，幂等入库，测试从第一天就有。
 
 **任务**
-- [ ] 1.1 环境：Go、goctl（`goctl env check --install --verbose`）、`make up` 起 MySQL，确认能连上
-- [ ] 1.2 `go mod init mydata-api`，`make gen-api` 生成骨架，`make run` 后能访问空接口
-- [ ] 1.3 `make gen-model`，确认生成 `fuel_price`、`ingest_run` 的 model；在**非 `_gen` 文件**里补自定义查询：`LatestDate`、`ListByDate`、`History`（分页 + 计数）、`ListAllForDataset`、批量写入、`ingest_run` 读写
+- [x] 1.1 环境：Go 1.25.0、goctl v1.11.0（环境检查通过）、`make up` 起 MySQL 并确认能连接
+- [x] 1.2 初始化模块 `github.com/xiaohang92/malaysia-open-data-api`，`make gen-api` 生成骨架；`make run` 后访问 `/v1/health` 返回 HTTP 200
+- [x] 1.3 `make gen-model`，确认生成 `fuel_price`、`ingest_run` 的 model；在**非 `_gen` 文件**里补自定义查询：`LatestDate`、`ListByDate`、`History`（分页 + 计数）、`ListAllForDataset`、批量写入、`ingest_run` 读写；已用 `make test-integration` 对真实 MySQL 验证
 - [ ] 1.4 `internal/config`：加 `Mysql`、`Ingest` 结构体，对上 `etc/mydata-api.yaml`
 - [ ] 1.5 读 `testdata/README.md`，用已提交的真实样本写解析测试；自己下载一次完整 CSV，对一遍表头（02 §2.2）
 - [ ] 1.6 `internal/domain`：fuel_code 白名单（01 §2.1）、十进制解析与四舍五入（R2）、日期解析

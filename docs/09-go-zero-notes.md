@@ -6,7 +6,7 @@
 ## 1. 工具
 
 ```bash
-go install github.com/zeromicro/go-zero/tools/goctl@latest   # 2026-11-28 装到的是 1.11.0
+go install github.com/zeromicro/go-zero/tools/goctl@v1.11.0
 goctl env check --install --verbose    # 检查并安装 protoc、protoc-gen-go、protoc-gen-go-grpc（加 --force 免确认）
 ```
 

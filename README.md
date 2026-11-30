@@ -24,7 +24,7 @@
 | [docs/08-ui-design.md](docs/08-ui-design.md) | 人 | 可选：文档页与开发者控制台 |
 | [docs/09-go-zero-notes.md](docs/09-go-zero-notes.md) | 人 + AI | go-zero / goctl 名称与命令（已对 v1.11.0 核对） |
 | [docs/10-pitfalls.md](docs/10-pitfalls.md) | 人 + AI | 踩坑清单 P1–P27 |
-| [docs/11-decisions.md](docs/11-decisions.md) | 人 + AI | 设计决定 D1–D18 |
+| [docs/11-decisions.md](docs/11-decisions.md) | 人 + AI | 设计决定 D1–D21 |
 | [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) | AI | AI 助手工作规则（Cursor、Claude Code 等会自动读） |
 | [CHANGES.md](CHANGES.md) | 人 | 文档包版本变化 |
 | `api/mydata.api` | 人 + goctl | 阶段 1 对外契约（goctl 输入） |
@@ -40,11 +40,11 @@
 
 ```bash
 # 1. 工具：Go 1.25+（go-zero v1.11.0 的 go.mod 要求）、Docker、goctl
-go install github.com/zeromicro/go-zero/tools/goctl@latest
+go install github.com/zeromicro/go-zero/tools/goctl@v1.11.0
 goctl env check --install --verbose
 
 # 2. 初始化（首次）
-go mod init mydata-api
+go mod init github.com/xiaohang92/malaysia-open-data-api
 make up            # 启动 MySQL（和 Redis，阶段 2 才用）
 make gen-api       # 由 api/mydata.api 生成骨架
 make gen-model     # 由 sql/ 顶层 DDL 生成 model

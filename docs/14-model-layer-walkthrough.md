@@ -1,7 +1,7 @@
 # 14 model 层讲解（任务 1.3）
 
 对象：`internal/model/fuel_price_model.go`、`internal/model/ingest_run_model.go`。
-说明：以下是**只读代码**得出的讲解与审查，代码尚未对真实 MySQL 运行过。
+说明：本文解释 model 层代码和已知取舍。`make test-integration` 已对真实 MySQL 验证 fuel_price 的核心查询与写入；抓取编排本身仍待阶段 1.7 实现。
 
 ---
 
@@ -16,7 +16,7 @@
 | `withSession` | 脚手架 | 让同一个 model 在事务里使用（见第四节第 2 点） |
 | `LatestDate` / `ListByDate` / `History` / `ListAllForDataset` / `BatchUpsert` | **手写（Codex）** | 业务需要的自定义查询 |
 | `inPlaceholders` / `stringArgs` | **手写（Codex）** | 辅助函数 |
-| `LatestSuccessfulForDataset` / `ListAllForDataset`（ingest_run） | **手写（Codex）** | 抓取运行记录的查询 |
+| `LatestForDataset` / `LatestSuccessfulForDataset`（ingest_run） | **手写** | 分别查询最近任意状态、最近成功或未变化的运行记录 |
 
 这套"接口嵌入 + 结构体嵌入"是 goctl 的设计：生成的代码在 `*_model_gen.go`，会被重新生成覆盖；你的自定义方法在 `*_model.go`，不会被覆盖。
 
@@ -29,7 +29,7 @@
 **`LatestDate(ctx, seriesType, fuelCodes)`**
 - 作用：求"包含至少一个所请求油品"的最大 `effective_date`（对应 R7 的 `latest`）。
 - SQL：`select max(effective_date) ... where series_type = ? and fuel_code in (...)`。
-- 为什么用 `sql.NullTime`：表为空时 `max()` 仍返回一行，值是 NULL，所以要能表示"没有值"。
+- 为什么用带 `db` 标签结构体包住 `sql.NullTime`：表为空时 `max()` 仍返回一行，值是 NULL，需要保留有效性标记；go-zero 的 `QueryRowCtx` 不支持把裸 `sql.NullTime` 当作标量扫描目标。
 - 空结果返回 `ErrNotFound`，上层映射成 404 / `40401`。
 - 传入空的 `fuelCodes` 直接返回 `ErrNotFound`，避免生成 `in ()` 这种非法 SQL。
 
@@ -62,13 +62,14 @@
 
 ### ingest_run
 
+**`LatestForDataset(ctx, datasetID)`**
+- 作用：取该数据集最近一条运行记录，不限 `success`、`unchanged` 或 `failed`，供 health 展示最近运行状态。
+- 按 `finished_at DESC, id DESC` 排序；没有记录时返回 `ErrNotFound`。
+
 **`LatestSuccessfulForDataset(ctx, datasetID)`**
 - 作用：取最近一次 `success` 或 `unchanged` 的运行记录。
 - 对应 R6：`ingested_at` 取这类运行的 `finished_at`；也用于变更检测时读上一次的 `body_sha256`（R4）。
-- 找不到时把 `sqlx.ErrNotFound` 换成包内的 `ErrNotFound`。
-
-**`ListAllForDataset(ctx, datasetID)`**
-- 作用：列出某数据集的全部运行记录。**这个方法不是必需的，而且没有数量上限**（见第四节第 5 点）。
+- 没有记录时把 `sqlx.ErrNotFound` 换成包内的 `ErrNotFound`，用 `errors.Is` 判断底层错误。
 
 ---
 
@@ -79,7 +80,7 @@ go-zero 的 `sqlx` 底层仍是 `database/sql` + MySQL 驱动，不是 ORM，**S
 | 事情 | 纯 Go | go-zero |
 |---|---|---|
 | 查多行 | `rows, err := db.QueryContext(...)`，`for rows.Next() { rows.Scan(&a,&b,...) }`，`defer rows.Close()`，再查 `rows.Err()` | `conn.QueryRowsCtx(ctx, &rows, query, args...)`，按结构体的 `db:"列名"` 标签自动填充切片 |
-| 查单行 / 单个值 | `db.QueryRowContext(...).Scan(&x)` | `conn.QueryRowCtx(ctx, &x, query, args...)`，`x` 可以是结构体、`int64`、`sql.NullTime` |
+| 查单行 / 单个值 | `db.QueryRowContext(...).Scan(&x)` | `conn.QueryRowCtx(ctx, &x, query, args...)`；使用受支持的标量，或带 `db` 标签的结构体。裸 `sql.NullTime` 不受支持，见第四节第 7 点 |
 | 没有行 | `sql.ErrNoRows` | `sqlx.ErrNotFound`（goctl 在 `vars.go` 里起了别名 `ErrNotFound`） |
 | 事务 | 手写 `BeginTx` / `defer Rollback` / `Commit` | `conn.TransactCtx(ctx, func(ctx, session) error {...})`，函数返回 error 自动回滚，否则自动提交 |
 | 列清单 | 自己写 `select a,b,c`，容易漏列 | 生成的常量 `fuelPriceRows` |
@@ -145,64 +146,43 @@ err := conn.TransactCtx(ctx, func(ctx context.Context, s sqlx.Session) error {
 
 按重要程度排序。
 
-**1. 日期与时区（会导致差一天的 bug）。**
-`date`、`from`、`to` 以 `time.Time` 传给驱动。据我所知，MySQL 驱动会按连接串里的 `loc` 转换时间（你的配置是 `loc=UTC`）。如果某处用 `time.Now()` 或 `ParseInLocation(..., KualaLumpur)` 生成日期，转换后就会差一天，对不上 DATE 列。
-做法：日期一律用 `time.Parse("2006-01-02", s)`（得到 UTC 零点）。这对应 R10：`effective_date` 是无时区的日期。
+**1. 日期与时区。**
+`effective_date` 是无时区的日期（R10）。测试用 `time.Parse("2006-01-02", "1999-01-01")` 写入并读回，真实 MySQL 往返后日期仍正确。日期输入继续用 `time.Parse`，不要用 `time.Now()` 或按马来西亚时区构造日期再直接传给 DATE 列。
 
-**2. 事务边界：`withSession` 是小写，包外调不到。**
-R3 要求"写 `fuel_price` 和写 `ingest_run` 在同一个事务里"。`BatchUpsert` 自己没有事务；而事务要用到的 `withSession` 是未导出的，`internal/ingest` 这类其他包不能调用。
-解决思路（选一个，写进决定记录）：
-- 在 `model` 包里再加一个**导出方法**，例如 `ApplyIngest(ctx, rows, run)`，里面用 `TransactCtx` + `withSession` 完成两张表的写入。
-- 或者把 `withSession` 导出。
+**2. 事务边界：设计已定，实现待做。**
+R3 要求变化的 `fuel_price` 行和对应 `ingest_run` 在同一事务中写入。D19 已决定由导出的 `model.ApplyIngest(ctx, rows, run)` 在 model 包内调用 `TransactCtx` 和 `withSession` 完成；不导出 `withSession`。该方法目前尚未实现，属于阶段 1.7 的 store 工作。
 
-**3. 浮点舍入必须在比较之前做。**
-上游的 `change_weekly` 有 `-0.029999999999999805` 这种值，`value_rm` 在 Go 里是 `float64`。如果解析后不先舍入到两位小数，就拿去和库里的 `-0.03` 比较，**每次运行都会被判为"有变化"**，`rows_updated` 就永远不是 0，幂等验收（完成标志 2）过不了。
-做法：parser 里先舍入，或者全程用"分"（整数）比较。`BatchUpsert` 本身不负责这件事。
-
-**更正（Codex 的回答比我的建议更准确）：** 据 Codex 引用，`docs/01` 的 R2 规定：原值与两位小数相差 ≥ 0.001 要当作**解析失败**，不能静默舍入。所以正确做法是"先判断差值，再舍入"，而不是无条件 `round`。夹具 `synthetic_precision_3dp.csv` 就是用来测这个的。请到 `docs/01` 核对 R2 的原文。
+**3. 金额舍入与比较：规则已定，实现待做。**
+R2 / D20 要求 parser 先检查精度：原值与两位小数的差达到 `0.001` 就报解析失败，否则舍入到两位。R3 比较时转成整数仙，避免直接比较 `float64`。这属于尚未实现的 parser/store 工作；`BatchUpsert` 不负责舍入。
 
 **4. 批量 upsert 没有分批。**
 每行 4 个占位符。MySQL 预处理语句的占位符上限是 65535，即约 16000 行。现在全量数据约五六千行，够用；表变大后要分批（例如每批 500 行）。
 
-**5. `ingest_run` 缺一个方法，多了一个不必要的方法。**
-- 缺：`/v1/health` 要返回 `last_run_status`（含 `failed`），而 `LatestSuccessfulForDataset` 只看 success 和 unchanged，所以需要"最近一次任意状态"的查询。
-- 多：`ListAllForDataset` 无上限，每 6 小时一条，一年约 1460 条，会越读越多。除非有明确用途，否则删掉或加 `limit`。
+**5. `ingest_run` 查询。**
+health 所需的任意状态查询已由 `LatestForDataset` 提供；R4/R6 仍用 `LatestSuccessfulForDataset` 取最近成功或未变化记录。无调用方且无上限的 ingest_run `ListAllForDataset` 已删除；fuel_price 的 `ListAllForDataset` 仍保留给 R3 内存比较使用。
 
-**6. R4 要核实：`unchanged` 的运行记录是否也写了 `body_sha256`？**
-`LatestSuccessfulForDataset` 会返回 `unchanged` 的记录。如果这类记录的哈希是 NULL，下一次比较时就拿到 NULL，变更检测会失效。核对 `docs/01` 的 R4 和 `docs/06`，并确保写入逻辑一致。
+**6. R4 哈希记录：规则已定，实现待做。**
+D21 已决定：200 响应即使判为 `unchanged`，也写入本次 `body_sha256`；304 没有响应体时沿用最近一次已知哈希（若有）。设置哈希的责任在 ingest 编排层，目前等待阶段 1.7 实现。
 
-**7. 小问题。**
-`err == sqlx.ErrNotFound` 建议写成 `errors.Is(err, sqlx.ErrNotFound)`，更稳妥。
-
----
-
-## 五、怎么验证（`build` 和 `vet` 通过不代表对）
-
-对真实 MySQL 跑一遍：
-
-1. `make up`，等 MySQL 健康；确认两张表已创建。
-2. 写一个临时测试或小程序，对 `BatchUpsert` 做以下检查：
-   - 空表写入 N 行 → `select count(*)` 等于 N。
-   - **同样的 N 行再写一遍** → 行数不变，`updated_at` 不变。
-   - 改其中 1 行的值再写 → 只有那 1 行变化。
-3. 对 `LatestDate`：空表应返回 `ErrNotFound`；有数据时返回正确日期；传入多个油品时取到的是并集里的最大日期。
-4. 对 `History`：`from > to`、`page` 越界、区间内无数据，都要有明确结果。
-5. 做一次日期往返：写入一个**不会和真实数据冲突的日期**（如 `1999-01-01`），读出来再格式化，仍是同一天，不是前一天。
-
-**测试数据隔离：** 不要往开发库 `mydata` 里写测试数据。真实数据里很可能已经有 `2026-01-01`（它是周四，而上游按周四生效），拿它当测试键会覆盖真实行。用单独的库（如 `mydata_test`）；并且集成测试要和普通单元测试分开（例如加 `//go:build integration` 标签，或没设置数据库地址就 `t.Skip`），因为 `AGENTS.md` 规定 `make test` 不依赖外部服务。
-
-验收标准：这五步能重复跑通。
+**7. go-zero 标量扫描限制（已修复）。**
+go-zero v1.11.0 的 `QueryRowCtx` 不把裸 `sql.NullTime` 当作标量；真实 MySQL 测试曾因此失败。`LatestDate` 现在给 `MAX(effective_date)` 起列别名，并用带 `db` 标签的结构体包住 `sql.NullTime`，空表返回 `ErrNotFound`。`LatestSuccessfulForDataset` 也已用 `errors.Is` 判断未找到错误。
 
 ---
 
-## 六、可以直接问 Codex 的问题
+## 五、真实 MySQL 集成验证
 
-```text
-请针对 internal/model 做以下几件事，先回答，不要改代码：
-1. R3 要求 fuel_price 与 ingest_run 在同一个事务里写入，但 withSession 是未导出的。你建议怎么设计？给出两种方案和取舍。
-2. 浮点值 -0.029999999999999805 在入库和比较时，你计划在哪一层舍入？
-3. health 接口需要最近一次任意状态的运行记录，现在的 model 里没有，是否要新增？
-4. unchanged 的运行记录会写 body_sha256 吗？写入点在哪里？
-5. 用一个对真实 MySQL 的验证计划回答第五节的五个检查，列出命令。
-等我确认后再动手。
+测试位于 `internal/model/fuel_price_model_integration_test.go`，使用 `//go:build integration` 隔离。`MYDATA_TEST_DSN` 未设置时会跳过；设置时只接受 `mydata_test`，每个测试开始前重建该库并执行 `sql/001_init.sql`。普通 `make test` 不会连接外部服务。
+
+运行方式：
+
+```sh
+MYDATA_TEST_DSN='user:password@tcp(127.0.0.1:13306)/mydata_test?charset=utf8mb4&parseTime=true&loc=UTC&multiStatements=true' make test-integration
+make test
 ```
+
+已验证 `BatchUpsert` 幂等与 `updated_at`、`LatestDate`、`ListByDate` 排序、`History` 闭区间和分页统计、日期往返；两个命令均通过。测试不会写开发库 `mydata`。
+
+## 六、接下来要实现
+
+- 阶段 1.6：parser 实现 R2 精度检查、舍入与日期解析。
+- 阶段 1.7：fetcher/parser/store/runner；由 `ApplyIngest` 事务写入价格与运行记录，并落实 R4 的 `body_sha256` 记录规则。

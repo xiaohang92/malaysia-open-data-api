@@ -2,6 +2,7 @@
 
 > 本文件讲**结构**：有哪些组件、代码怎么分层、请求和抓取怎么流动。
 > 规模与容量的推演在 [07-system-design.md](07-system-design.md)，表结构在 [06-database.md](06-database.md)，技术选型理由在 [11-decisions.md](11-decisions.md)。
+> 阅读提示：阶段 1 描述单体服务的目标结构；阶段 2–6 是后续阶段的目标形态，不代表代码已经全部实现。当前进度以 [04-stages.md](04-stages.md) 为准。
 
 ## 1. 技术栈总览
 
@@ -17,6 +18,8 @@
 | 前端（可选） | 见 [08-ui-design.md](08-ui-design.md) | 可选 | 不是学习主线 |
 
 ## 2. 阶段 1：单体
+
+先把图分成两条路线看。**客户端读数据**时，请求从 `/v1/*` 进入 handler，再交给 logic；logic 调用 domain 做业务校验、调用 model 查 MySQL，最后把结果返回客户端。**后台更新数据**不经过 HTTP 请求：runner 按计划启动抓取，拿到 CSV 后解析，再通过 model 写 MySQL。阶段 1 里这些组件都在同一个进程中。
 
 ```mermaid
 flowchart LR
@@ -64,6 +67,8 @@ mydata-api/
 
 依赖方向：`handler → logic → (domain, model)`，`ingest → (domain, model)`；`logic` 与 `ingest` 互不依赖。所有依赖经 `svc.ServiceContext` 注入，便于测试时替换 model 接口。
 
+可以把各层记成：handler 负责 HTTP 输入输出；logic 编排一次业务操作；domain 放不依赖数据库的规则和校验；model 写 SQL 并读写 MySQL；ingest 负责获取、解析和整理上游数据。`ServiceContext` 是装配处：程序启动时创建数据库连接和 model，再交给 handler、logic 与 ingest 使用。这样测试 logic 时可以换成假 model，不必连真实数据库。
+
 ## 4. 抓取时序（R3–R5）
 
 ```mermaid
@@ -87,14 +92,17 @@ sequenceDiagram
         R->>S: ingest_run = failed（不写数据）
       else 成功
         R->>S: 读出现有行 → 内存比较
-        R->>DB: BEGIN
-        R->>DB: 批量写 insert/update 行
-        R->>DB: ingest_run = success（计数、warnings）
-        R->>DB: COMMIT
+        R->>S: ApplyIngest(ctx, changes, run)
+        S->>DB: BEGIN
+        S->>DB: 批量写 insert/update 行
+        S->>DB: 写 ingest_run = success（计数、warnings）
+        S->>DB: COMMIT
       end
     end
   end
 ```
+
+这段时序从“先问上次结果”开始：304 表示上游没变，可以记一次 `unchanged` 后结束；收到 200 时再比较响应体哈希，相同也可以跳过解析。内容有变化才解析 CSV、读取库里的旧行并按整数仙比较。解析失败只记录 `failed`，保留旧价格；成功时把变化行和 `ingest_run` 交给 model 的 `ApplyIngest`，由它在一个事务里一起提交，避免价格已写入但运行记录没写入的半完成状态。
 
 ## 5. 各阶段的目标形态
 
@@ -122,6 +130,8 @@ sequenceDiagram
   Note over K,RD: Redis 出错时 go-zero 默认直接返回错误，不回源 DB（09 §5）
 ```
 
+阶段 2 的读流程是在 MySQL 前加一层缓存：logic 先向 `CachedConn` 查询；缓存命中就直接返回，未命中才查 MySQL 并把结果存入 Redis。成功抓取并更新数据后要删掉对应缓存键，避免客户端继续读到旧价格。缓存查询出错时按当前设计返回错误，不自动绕过 Redis 查库。
+
 ### 5.2 阶段 3：鉴权、限流、计数
 
 ```mermaid
@@ -136,6 +146,8 @@ flowchart LR
   MW --> L[logic]
   PS[[Redis pub/sub<br/>key 吊销通知]] -.清本地缓存.-> LC
 ```
+
+阶段 3 的请求先验证 API key：先查进程内短期缓存，未命中再查 MySQL；通过后经过 Redis 限流和日额度检查。请求用量先在进程内累计，每 60 秒批量写 MySQL。管理员吊销 key 时发通知，让各实例清掉本地缓存中的旧 key 状态。
 
 ### 5.3 阶段 4–5：gateway + rpc + 独立 ingest
 
@@ -164,6 +176,8 @@ flowchart LR
 - 每张表只归一个服务写：`fuel_price`/`ingest_run`/阶段 5 数据表 → ingest 写、query 读；`users`/`api_keys`/`usage_daily` → userkey。
 - 内部金额用整数“仙”（`value_sen`）传输，gateway 转回 RM。
 
+阶段 4 起把单体拆成 gateway 和多个 RPC 服务：客户端仍访问同一套 HTTP API，gateway 负责接请求、鉴权和协议转换；query 服务读数据，userkey 服务管理用户与 key，ingest 服务从上游抓取并写数据。etcd 帮 gateway 找到可用的 RPC 实例，MySQL 主库和只读副本分别承接写入与查询。
+
 ### 5.4 阶段 6：可观测性
 
 ```mermaid
@@ -177,3 +191,5 @@ flowchart LR
   S3 --> J
   PM --> AL[告警规则<br/>07 §9 的 SLO]
 ```
+
+阶段 6 为服务补运行状况信息：Prometheus 定期读取各服务的指标，用于看请求量、错误和延迟并触发告警；OpenTelemetry 把请求经过哪些服务、每段花多久记录成 trace，再交给 Jaeger 查看。它们帮助定位问题，不改变对外 API 的业务结果。
