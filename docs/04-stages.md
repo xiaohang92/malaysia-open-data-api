@@ -17,10 +17,10 @@ CURRENT_STAGE: 1
 - [x] 1.2 初始化模块 `github.com/xiaohang92/malaysia-open-data-api`，`make gen-api` 生成骨架；`make run` 后访问 `/v1/health` 返回 HTTP 200
 - [x] 1.3 `make gen-model`，确认生成 `fuel_price`、`ingest_run` 的 model；在**非 `_gen` 文件**里补自定义查询：`LatestDate`、`ListByDate`、`History`（分页 + 计数）、`ListAllForDataset`、批量写入、`ingest_run` 读写；已用 `make test-integration` 对真实 MySQL 验证
 - [x] 1.4 `internal/config`：加 `Mysql`、`Ingest` 结构体，对上 `etc/mydata-api.yaml`
-- [ ] 1.5 读 `testdata/README.md`，用已提交的真实样本写解析测试；自己下载一次完整 CSV，对一遍表头（02 §2.2）
-- [ ] 1.6 `internal/domain`：fuel_code 白名单（01 §2.1）、十进制解析与四舍五入（R2）、日期解析
-- [ ] 1.7 `internal/ingest/fuelprice`：fetcher（超时、重试、User-Agent、If-None-Match）、parser（表头校验、宽转长、空单元格不产出行）、store（内存比较 + 事务写入，R3）
-- [ ] 1.8 `internal/ingest` runner：启动先跑一次 + `time.Ticker`；实现 `Start()/Stop()`，用 `service.ServiceGroup` 与 rest server 同进程启停
+- [x] 1.5 读 `testdata/README.md`，用已提交的真实样本写解析测试；自己下载一次完整 CSV，对一遍表头（02 §2.2）
+- [x] 1.6 `internal/domain`：fuel_code 白名单（01 §2.1）、十进制解析与四舍五入（R2）、日期解析
+- [x] 1.7 `internal/ingest/fuelprice`：fetcher（超时、重试、User-Agent、If-None-Match）、parser（表头校验、宽转长、空单元格不产出行）、store（内存比较 + 事务写入，R3）
+- [x] 1.8 `internal/ingest` runner：启动先跑一次 + `time.Ticker`；实现 `Start()/Stop()`，用 `service.ServiceGroup` 与 rest server 同进程启停
 - [ ] 1.9 实现 4 个 logic：`FuelCodes`、`FuelLatest`、`FuelHistory`、`Health`（R6、R7）
 - [ ] 1.10 统一错误：`internal/errorx` 业务错误类型；`httpx.SetErrorHandlerCtx` 映射到 `{code,message}`；在 handler 里把 `httpx.Parse` 的错误包成 `40001`（10 P3）
 - [ ] 1.11 响应里的 `meta`（R6、R9）
