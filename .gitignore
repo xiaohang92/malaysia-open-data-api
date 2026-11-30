@@ -16,3 +16,9 @@ testdata/fuelprice_full.csv
 .idea/
 .vscode/
 .DS_Store
+
+# 完整下载的上游文件（只提交小样本，见 testdata/README.md）
+testdata/*_full.csv
+# go build 产物（二进制名以实际为准）
+/mydata-api
+coverage.out
