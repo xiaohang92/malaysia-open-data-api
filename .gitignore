@@ -21,4 +21,5 @@ testdata/fuelprice_full.csv
 testdata/*_full.csv
 # go build 产物（二进制名以实际为准）
 /mydata-api
+/malaysia-open-data-api
 coverage.out
