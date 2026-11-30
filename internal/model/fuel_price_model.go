@@ -48,15 +48,17 @@ func (m *customFuelPriceModel) LatestDate(ctx context.Context, seriesType string
 	args := make([]any, 1, len(fuelCodes)+1)
 	args[0] = seriesType
 	args = append(args, stringArgs(fuelCodes)...)
-	query := fmt.Sprintf("select max(`effective_date`) from %s where `series_type` = ? and `fuel_code` in (%s)", m.table, inPlaceholders(len(fuelCodes)))
-	var latest sql.NullTime
+	query := fmt.Sprintf("select max(`effective_date`) as `latest_date` from %s where `series_type` = ? and `fuel_code` in (%s)", m.table, inPlaceholders(len(fuelCodes)))
+	var latest struct {
+		Date sql.NullTime `db:"latest_date"`
+	}
 	if err := m.conn.QueryRowCtx(ctx, &latest, query, args...); err != nil {
 		return time.Time{}, err
 	}
-	if !latest.Valid {
+	if !latest.Date.Valid {
 		return time.Time{}, ErrNotFound
 	}
-	return latest.Time, nil
+	return latest.Date.Time, nil
 }
 
 func (m *customFuelPriceModel) ListByDate(ctx context.Context, date time.Time, seriesType string, fuelCodes []string) ([]FuelPrice, error) {
