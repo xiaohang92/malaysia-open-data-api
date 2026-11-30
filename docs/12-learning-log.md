@@ -45,6 +45,9 @@
 | 15 | Codex 读不到、写不了外层目录/Go 缓存 | Codex 的可写根目录还指向**已被删除**的内层目录 | 环境问题（嵌套仓库的后遗症） | 改了目录结构后，要重新在新位置打开工具 |
 | 16 | v2 包里用量计数写了三种互相矛盾的方案；compose 端口开在所有网卡上 | Grok 的 v2 包与我的 v1 都有 | **文档错**（v2），compose 问题**两边都有** | 一条规则只能写在一个地方，别处引用编号 |
 | 17 | v1 文档里的 `SharedCalls` | 已改名为 `syncx.SingleFlight` | **我的错**（Grok 查源码发现） | go-zero 的名字会随版本变，以源码为准 |
+| 18 | 提交前 `go.sum` 多了 go-sqlmock 校验和，`go.mod` 没有该条目 | go-zero v1.11.0 的 sqlx 测试依赖 sqlmock；tidy 解析完整依赖图时记录了它的校验和 | 正常流程（此前说“go.sum 只会多 MySQL 驱动”说得太死） | 用 `go mod why -m github.com/DATA-DOG/go-sqlmock`、`go mod graph &#124; grep go-sqlmock`、`go mod verify` 查明；`go.mod` 管依赖，`go.sum` 管校验和，不要手改 go.sum |
+| 19 | `git push` 报 `cannot lock ref`，但远程已更新 | 原因未查明，推测是服务器更新引用时的竞态 | 环境问题 / 未查明 | 对比 `git ls-remote origin refs/heads/main` 与 `git rev-parse HEAD`，再 `git fetch` 并看 `git status -sb`；推送报错不等于失败，以提交哈希核实 |
+| 20 | goctl model 生成的文件（goctl api 生成的没有这个问题）出现 `100755` 权限 | 观察到 goctl model 生成的文件带可执行权限，原因没有深究 | 工具行为，无害但不整洁 | 用 `git ls-files -s` 检查 mode；已用单独的权限提交修复。重新生成代码可能再次带来权限变化，避免把权限修正和内容改动混在一起 |
 
 ### 结论：是谁的问题？
 
