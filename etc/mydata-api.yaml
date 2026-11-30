@@ -1,0 +1,60 @@
+# mydata-api 配置样例（本地开发）。字段说明见 docs/09-go-zero-notes.md §4。
+# Name/Host/Port/Mode/Log/Timeout/MaxConns/CpuThreshold 是 go-zero rest.RestConf 自带字段（v1.11.0 已核对），
+# Mysql / Ingest 等是本项目自定义字段：在 internal/config/config.go 里自己加对应结构体。
+# 密码只用于本地；任何公开环境用环境变量或密钥管理，不要提交真密码。
+
+Name: mydata-api
+Host: 0.0.0.0
+Port: 8888
+Mode: dev                 # dev | test | rt | pre | pro
+Timeout: 3000             # 毫秒，单请求超时（框架默认 3000）
+MaxConns: 10000           # 框架默认 10000
+CpuThreshold: 900         # 自适应降载阈值，900 = CPU 90%（框架默认 900）
+Log:
+  Encoding: plain         # 本地看 plain；部署用 json
+  Level: info
+
+Mysql:
+  DataSource: root:root@tcp(127.0.0.1:3306)/mydata?charset=utf8mb4&parseTime=true&loc=UTC
+
+Ingest:
+  Enabled: true           # 多副本部署时只有一个实例为 true，或用分布式锁（docs/07 §6）
+  IntervalMinutes: 360    # 启动先跑一次，之后每 6 小时；上游每周更新，ETag + 哈希保证空跑无副作用（R4、R5）
+  StaleAfterHours: 192    # 8 天没有 success/unchanged => /v1/health 报 stale（R6）
+  Fuelprice:
+    URL: https://storage.data.gov.my/commodities/fuelprice.csv
+    TimeoutSeconds: 30
+    MaxRetries: 3         # 指数退避：1s、2s、4s（R5）
+    UserAgent: mydata-api/0.1 (+https://github.com/<you>/mydata-api)
+
+# ---------- 阶段 2 起 ----------
+# CacheRedis:             # sqlc.CachedConn 用（cache.CacheConf）
+#   - Host: 127.0.0.1:6379
+#     Type: node
+# Redis:                  # 分布式锁、限流、用量计数用（redis.RedisConf）
+#   Host: 127.0.0.1:6379
+#   Type: node
+
+# ---------- 阶段 3 起 ----------
+# Auth:                   # 名字要和 .api 里的 jwt: Auth 一致
+#   AccessSecret: ${JWT_SECRET}   # go-zero 的 conf 默认不展开环境变量，见 docs/10 P12
+#   AccessExpire: 3600
+# ApiKey:
+#   Pepper: ${API_KEY_PEPPER}
+#   CacheTTLSeconds: 30
+# Plans:
+#   free: { PerMinute: 60,  PerDay: 1000 }
+#   pro:  { PerMinute: 600, PerDay: 50000 }
+# Anonymous:
+#   Enabled: true
+#   PerMinutePerIP: 10
+
+# ---------- 阶段 6 ----------
+# DevServer:              # 暴露 /metrics、/healthz、pprof（替代已弃用的 Prometheus 字段）
+#   Enabled: true
+#   Port: 6060
+# Telemetry:
+#   Name: mydata-api
+#   Endpoint: 127.0.0.1:4317
+#   Batcher: otlpgrpc
+#   Sampler: 0.1

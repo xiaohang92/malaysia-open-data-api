@@ -1,0 +1,108 @@
+syntax = "v1"
+
+// 阶段 1 的对外契约，goctl api go 的输入。
+// 字段与 tag 以本文件为准；语义、示例、错误码见 docs/05-api-spec.md。
+// 阶段 3 要在下方数据接口的 @server 里加 middleware: ApiKeyAuth，见 api/drafts/stage3-account.api。
+info (
+	title:   "mydata-api"
+	desc:    "Malaysia open data API (stage 1: fuel prices)"
+	version: "v1"
+)
+
+type (
+	// ---------- 通用 ----------
+	Meta {
+		Source     string `json:"source"` // 署名（R9）
+		License    string `json:"license"` // 如 CC BY 4.0
+		DataAsOf   string `json:"data_as_of"` // 库中最新 effective_date，YYYY-MM-DD（R6）
+		IngestedAt string `json:"ingested_at"` // 最近一次 success/unchanged 运行的完成时间，RFC3339 UTC（R6）
+	}
+	// ---------- 燃油价 ----------
+	FuelCode {
+		Code          string `json:"code"`
+		Label         string `json:"label"`
+		Unit          string `json:"unit"` // 固定 "RM/litre"
+		AvailableFrom string `json:"available_from"` // level 序列首个有值日期，YYYY-MM-DD
+		Note          string `json:"note,omitempty"` // 含义变化等（R8）
+	}
+	FuelCodesResp {
+		Items []FuelCode `json:"items"`
+		Meta  Meta       `json:"meta"`
+	}
+	FuelLatestReq {
+		Fuel   string `form:"fuel,optional"` // 逗号分隔的 fuel_code；省略 = 全部（R7）
+		Series string `form:"series,default=level,options=level|change_weekly"`
+	}
+	FuelPrice {
+		Fuel    string  `json:"fuel"`
+		ValueRm float64 `json:"value_rm"` // 2 位小数；DB 是 decimal，只在输出时转 float64
+	}
+	FuelLatestResp {
+		EffectiveDate string      `json:"effective_date"`
+		Series        string      `json:"series"`
+		Prices        []FuelPrice `json:"prices"`
+		Meta          Meta        `json:"meta"`
+	}
+	FuelHistoryReq {
+		Fuel     string `form:"fuel"` // 必填，单个 fuel_code
+		Series   string `form:"series,default=level,options=level|change_weekly"`
+		From     string `form:"from,optional"` // YYYY-MM-DD，含；格式与 from<=to 在 logic 校验
+		To       string `form:"to,optional"` // YYYY-MM-DD，含
+		Page     int    `form:"page,default=1,range=[1:10000]"`
+		PageSize int    `form:"page_size,default=50,range=[1:200]"`
+	}
+	FuelHistoryItem {
+		EffectiveDate string  `json:"effective_date"`
+		ValueRm       float64 `json:"value_rm"`
+	}
+	FuelHistoryResp {
+		Fuel     string            `json:"fuel"`
+		Series   string            `json:"series"`
+		Items    []FuelHistoryItem `json:"items"`
+		Page     int               `json:"page"`
+		PageSize int               `json:"page_size"`
+		Total    int64             `json:"total"`
+		Meta     Meta              `json:"meta"`
+	}
+	// ---------- 健康 ----------
+	DatasetHealth {
+		ID            string `json:"id"`
+		DataAsOf      string `json:"data_as_of"`
+		IngestedAt    string `json:"ingested_at"`
+		LastRunStatus string `json:"last_run_status"` // success | unchanged | failed
+		Stale         bool   `json:"stale"`
+	}
+	HealthResp {
+		Status   string          `json:"status"` // ok | degraded
+		Datasets []DatasetHealth `json:"datasets"`
+	}
+)
+
+@server (
+	prefix: /v1
+	group:  fuel
+)
+service mydata-api {
+	@doc "油品代码目录"
+	@handler FuelCodes
+	get /fuel/codes returns (FuelCodesResp)
+
+	@doc "最新燃油价"
+	@handler FuelLatest
+	get /fuel/latest (FuelLatestReq) returns (FuelLatestResp)
+
+	@doc "燃油价历史"
+	@handler FuelHistory
+	get /fuel/history (FuelHistoryReq) returns (FuelHistoryResp)
+}
+
+@server (
+	prefix: /v1
+	group:  system
+)
+service mydata-api {
+	@doc "服务与数据新鲜度"
+	@handler Health
+	get /health returns (HealthResp)
+}
+

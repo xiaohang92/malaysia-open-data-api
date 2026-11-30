@@ -1,0 +1,68 @@
+// 草案 | 阶段 4 | 现在不要生成代码。
+// query 服务：承接阶段 1–3 里 fuel 相关 logic；gateway 通过 zRPC 调用。
+// 对外 HTTP 契约不变（api/mydata.api），这里只是内部接口。说明见 docs/03-architecture.md §5。
+syntax = "proto3";
+
+package query;
+option go_package = "./query";
+
+message FuelLatestReq {
+  repeated string fuels = 1;   // 空 = 全部
+  string series = 2;           // level | change_weekly
+}
+message FuelPrice {
+  string fuel = 1;
+  int64 value_sen = 2;         // 以“仙”(1/100 RM) 传整数，避免浮点；gateway 转回 RM
+}
+message Meta {
+  string source = 1;
+  string license = 2;
+  string data_as_of = 3;
+  string ingested_at = 4;
+}
+message FuelLatestResp {
+  string effective_date = 1;
+  string series = 2;
+  repeated FuelPrice prices = 3;
+  Meta meta = 4;
+}
+
+message FuelHistoryReq {
+  string fuel = 1;
+  string series = 2;
+  string from = 3;
+  string to = 4;
+  int32 page = 5;
+  int32 page_size = 6;
+}
+message FuelHistoryItem {
+  string effective_date = 1;
+  int64 value_sen = 2;
+}
+message FuelHistoryResp {
+  string fuel = 1;
+  string series = 2;
+  repeated FuelHistoryItem items = 3;
+  int32 page = 4;
+  int32 page_size = 5;
+  int64 total = 6;
+  Meta meta = 7;
+}
+
+message HealthReq {}
+message DatasetHealth {
+  string id = 1;
+  string data_as_of = 2;
+  string ingested_at = 3;
+  string last_run_status = 4;
+  bool stale = 5;
+}
+message HealthResp {
+  repeated DatasetHealth datasets = 1;
+}
+
+service Query {
+  rpc FuelLatest(FuelLatestReq) returns (FuelLatestResp);
+  rpc FuelHistory(FuelHistoryReq) returns (FuelHistoryResp);
+  rpc Health(HealthReq) returns (HealthResp);
+}

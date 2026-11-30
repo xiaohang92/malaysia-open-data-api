@@ -1,0 +1,111 @@
+syntax = "v1"
+
+// 草案 | 阶段 3 | 现在不要生成代码（AGENTS.md：不提前做后面阶段）。
+// 开工时：把下面的类型与 service 块合并进 api/mydata.api（或用 import），
+// 并在数据接口（group: fuel）的 @server 里加 middleware: ApiKeyAuth。
+// 语义、错误码见 docs/05-api-spec.md §3；安全要求见 docs/07-system-design.md §8；页面见 docs/08-ui-design.md。
+info (
+	title:   "mydata-api account (draft)"
+	version: "v1"
+)
+
+type (
+	RegisterReq {
+		Email    string `json:"email"`
+		Password string `json:"password"` // 长度 12–128，logic 校验
+	}
+	LoginReq {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	TokenResp {
+		AccessToken string `json:"access_token"`
+		ExpiresAt   string `json:"expires_at"` // RFC3339 UTC
+	}
+	MeResp {
+		ID        int64  `json:"id"`
+		Email     string `json:"email"`
+		Plan      string `json:"plan"`
+		CreatedAt string `json:"created_at"`
+	}
+	ApiKey {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Prefix     string `json:"prefix"` // 只展示前缀，如 mdk_ab12cd34
+		Status     string `json:"status"` // active | revoked
+		LastUsedAt string `json:"last_used_at,omitempty"`
+		CreatedAt  string `json:"created_at"`
+	}
+	ListKeysResp {
+		Items []ApiKey `json:"items"`
+	}
+	CreateKeyReq {
+		Name string `json:"name,optional"`
+	}
+	CreateKeyResp {
+		Key    ApiKey `json:"key"`
+		Secret string `json:"secret"` // 完整明文 key，只在这里返回一次
+	}
+	RevokeKeyReq {
+		ID int64 `path:"id"`
+	}
+	UsageReq {
+		From  string `form:"from"` // YYYY-MM-DD（马来西亚日期），含
+		To    string `form:"to"` // 含；区间不超过 90 天
+		KeyID int64  `form:"key_id,optional"` // 省略 = 该用户全部 key
+	}
+	UsageDay {
+		Day      string `json:"day"`
+		Requests int64  `json:"requests"`
+		Rejected int64  `json:"rejected"`
+	}
+	UsageResp {
+		Plan       string     `json:"plan"`
+		DailyQuota int64      `json:"daily_quota"`
+		Items      []UsageDay `json:"items"`
+	}
+)
+
+// 公开：注册与登录（按 IP 限流，见 docs/07 §8）
+@server (
+	prefix: /v1/account
+	group:  account
+)
+service mydata-api {
+	@doc "注册"
+	@handler Register
+	post /register (RegisterReq) returns (TokenResp)
+
+	@doc "登录"
+	@handler Login
+	post /login (LoginReq) returns (TokenResp)
+}
+
+// 需要 JWT：开发者控制台用
+@server (
+	prefix: /v1/account
+	group:  account
+	jwt:    Auth
+)
+service mydata-api {
+	@doc "当前用户"
+	@handler Me
+	get /me returns (MeResp)
+
+	@doc "列出 key"
+	@handler ListKeys
+	get /keys returns (ListKeysResp)
+
+	@doc "创建 key（明文只返回一次）"
+	@handler CreateKey
+	post /keys (CreateKeyReq) returns (CreateKeyResp)
+
+	@doc "吊销 key"
+	@handler RevokeKey
+	delete /keys/:id (RevokeKeyReq)
+
+	@doc "按日用量"
+	@handler Usage
+	get /usage (UsageReq) returns (UsageResp)
+}
+

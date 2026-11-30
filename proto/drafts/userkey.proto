@@ -1,0 +1,63 @@
+// 草案 | 阶段 4 | 现在不要生成代码。
+// userkey 服务：账号、key、额度、用量。gateway 的 ApiKeyAuth 中间件在本地缓存未命中时调用 ValidateKey。
+// 说明见 docs/03-architecture.md §5、docs/07-system-design.md §5。
+syntax = "proto3";
+
+package userkey;
+option go_package = "./userkey";
+
+message ValidateKeyReq {
+  string prefix = 1;          // 明文 key 里的公开段
+  string secret_hash = 2;     // gateway 算好的 HMAC，不在网络上传明文 key
+}
+message ValidateKeyResp {
+  bool valid = 1;
+  int64 key_id = 2;
+  int64 user_id = 3;
+  string plan = 4;
+}
+
+message UsageDelta {
+  string day = 1;             // 马来西亚日期 YYYY-MM-DD
+  int64 key_id = 2;
+  int64 user_id = 3;
+  string route = 4;
+  int64 requests = 5;
+  int64 rejected = 6;
+}
+message RecordUsageReq {
+  repeated UsageDelta deltas = 1;   // 批量：gateway 每 N 秒汇总一次
+}
+message RecordUsageResp {}
+
+message RegisterReq { string email = 1; string password = 2; }
+message LoginReq { string email = 1; string password = 2; }
+message UserResp { int64 user_id = 1; string email = 2; string plan = 3; string created_at = 4; }
+
+message KeyReq { int64 user_id = 1; int64 key_id = 2; string name = 3; }
+message ApiKey {
+  int64 id = 1;
+  string name = 2;
+  string prefix = 3;
+  string status = 4;
+  string last_used_at = 5;
+  string created_at = 6;
+}
+message CreateKeyResp { ApiKey key = 1; string secret = 2; }
+message ListKeysResp { repeated ApiKey items = 1; }
+message Empty {}
+
+message UsageQueryReq { int64 user_id = 1; int64 key_id = 2; string from = 3; string to = 4; }
+message UsageDay { string day = 1; int64 requests = 2; int64 rejected = 3; }
+message UsageQueryResp { repeated UsageDay items = 1; }
+
+service UserKey {
+  rpc ValidateKey(ValidateKeyReq) returns (ValidateKeyResp);
+  rpc RecordUsage(RecordUsageReq) returns (RecordUsageResp);
+  rpc Register(RegisterReq) returns (UserResp);
+  rpc Login(LoginReq) returns (UserResp);      // JWT 由 gateway 签发
+  rpc CreateKey(KeyReq) returns (CreateKeyResp);
+  rpc ListKeys(KeyReq) returns (ListKeysResp);
+  rpc RevokeKey(KeyReq) returns (Empty);
+  rpc QueryUsage(UsageQueryReq) returns (UsageQueryResp);
+}
