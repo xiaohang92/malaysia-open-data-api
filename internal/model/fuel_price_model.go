@@ -22,6 +22,7 @@ type (
 		History(ctx context.Context, fuelCode, seriesType string, from, to *time.Time, page, pageSize int) ([]FuelPrice, int64, error)
 		ListAllForDataset(ctx context.Context) ([]FuelPrice, error)
 		BatchUpsert(ctx context.Context, rows []FuelPrice) error
+		ApplyIngest(ctx context.Context, rows []FuelPrice, run *IngestRun) error
 		withSession(session sqlx.Session) FuelPriceModel
 	}
 
@@ -124,6 +125,19 @@ func (m *customFuelPriceModel) BatchUpsert(ctx context.Context, rows []FuelPrice
 	}
 	_, err := m.conn.ExecCtx(ctx, query, args...)
 	return err
+}
+
+func (m *customFuelPriceModel) ApplyIngest(ctx context.Context, rows []FuelPrice, run *IngestRun) error {
+	if run == nil {
+		return fmt.Errorf("ingest run is nil")
+	}
+	return m.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
+		if err := m.withSession(session).BatchUpsert(ctx, rows); err != nil {
+			return err
+		}
+		_, err := NewIngestRunModel(sqlx.NewSqlConnFromSession(session)).Insert(ctx, run)
+		return err
+	})
 }
 
 func inPlaceholders(n int) string {

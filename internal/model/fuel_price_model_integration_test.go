@@ -166,6 +166,50 @@ func TestBatchUpsert(t *testing.T) {
 	}
 }
 
+func TestApplyIngestIsAtomic(t *testing.T) {
+	priceModel := newIntegrationFuelPriceModel(t)
+	db, err := sql.Open("mysql", os.Getenv("MYDATA_TEST_DSN"))
+	if err != nil {
+		t.Fatalf("open MySQL connection: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ingestModel := NewIngestRunModel(sqlx.NewSqlConnFromDB(db))
+	ctx := context.Background()
+
+	date := integrationDate(t, "1999-01-01")
+	row := FuelPrice{EffectiveDate: date, SeriesType: "level", FuelCode: "ron95", ValueRm: 1.23}
+	finished := time.Now().UTC()
+	run := &IngestRun{DatasetId: "fuelprice", Status: "success", StartedAt: finished.Add(-time.Second), FinishedAt: finished}
+	if err := priceModel.ApplyIngest(ctx, []FuelPrice{row}, run); err != nil {
+		t.Fatalf("ApplyIngest success: %v", err)
+	}
+	if _, err := priceModel.FindOneByEffectiveDateSeriesTypeFuelCode(ctx, date, row.SeriesType, row.FuelCode); err != nil {
+		t.Fatalf("read committed fuel price: %v", err)
+	}
+	committedRun, err := ingestModel.LatestForDataset(ctx, "fuelprice")
+	if err != nil {
+		t.Fatalf("read committed ingest run: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER reject_ingest_run BEFORE INSERT ON ingest_run FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'forced integration test failure'`); err != nil {
+		t.Fatalf("create rollback trigger: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS reject_ingest_run") })
+
+	rollbackDate := integrationDate(t, "1999-01-02")
+	rollbackRow := FuelPrice{EffectiveDate: rollbackDate, SeriesType: "level", FuelCode: "ron95", ValueRm: 4.56}
+	rollbackRun := &IngestRun{DatasetId: "fuelprice", Status: "success", StartedAt: finished.Add(time.Second), FinishedAt: finished.Add(2 * time.Second)}
+	if err := priceModel.ApplyIngest(ctx, []FuelPrice{rollbackRow}, rollbackRun); err == nil {
+		t.Fatal("ApplyIngest with rejected ingest_run insert succeeded, want transaction failure")
+	}
+	if _, err := priceModel.FindOneByEffectiveDateSeriesTypeFuelCode(ctx, rollbackDate, rollbackRow.SeriesType, rollbackRow.FuelCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("fuel price after rollback error = %v, want ErrNotFound", err)
+	}
+	latest, err := ingestModel.LatestForDataset(ctx, "fuelprice")
+	if err != nil || latest.Id != committedRun.Id {
+		t.Fatalf("latest run after rollback = %+v, %v; want first run id %d", latest, err, committedRun.Id)
+	}
+}
+
 func TestLatestDate(t *testing.T) {
 	model := newIntegrationFuelPriceModel(t)
 	ctx := context.Background()
