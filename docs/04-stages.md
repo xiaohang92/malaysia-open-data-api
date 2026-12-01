@@ -22,10 +22,10 @@ CURRENT_STAGE: 1
 - [x] 1.7 `internal/ingest/fuelprice`：fetcher（超时、重试、User-Agent、If-None-Match）、parser（表头校验、宽转长、空单元格不产出行）、store（内存比较 + 事务写入，R3）
 - [x] 1.8 `internal/ingest` runner：启动先跑一次 + `time.Ticker`；实现 `Start()/Stop()`，用 `service.ServiceGroup` 与 rest server 同进程启停
 - [x] 1.9 实现 4 个 logic：`FuelCodes`、`FuelLatest`、`FuelHistory`、`Health`（R6、R7）
-- [ ] 1.10 统一错误：`internal/errorx` 业务错误类型；`httpx.SetErrorHandlerCtx` 映射到 `{code,message}`；在 handler 里把 `httpx.Parse` 的错误包成 `40001`（10 P3）
-- [ ] 1.11 响应里的 `meta`（R6、R9）
-- [ ] 1.12 测试：parser（真实样本 + `synthetic_*` 边界）、四舍五入、内存比较的三分类、logic（mock model 接口）
-- [ ] 1.13 README 补“如何运行”和 `make smoke` 的输出示例
+- [x] 1.10 统一错误：`internal/errorx` 业务错误类型；`httpx.SetErrorHandlerCtx` 映射到 `{code,message}`；在 handler 里把 `httpx.Parse` 的错误包成 `40001`（10 P3）
+- [x] 1.11 响应里的 `meta`（R6、R9）
+- [x] 1.12 测试：parser（真实样本 + `synthetic_*` 边界）、四舍五入、内存比较的三分类、logic（mock model 接口）
+- [x] 1.13 README 补“如何运行”和 `make smoke` 的输出示例
 
 **完成标志**
 1. 空库启动后一次运行内表被填充；`fuel_price` 行数 = 上游非空单元格数（2026-11-28 快照是 4,452；写个小脚本对账你下载的那一份）。

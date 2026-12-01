@@ -38,23 +38,34 @@
 
 ## 快速开始（阶段 1）
 
+需要 Go 1.25+ 和 Docker Compose。仓库已包含 `go.mod` 和生成代码；普通运行不需要重新初始化模块或运行 goctl。
+
+启动依赖与 API：
+
 ```bash
-# 1. 工具：Go 1.25+（go-zero v1.11.0 的 go.mod 要求）、Docker、goctl
-go install github.com/zeromicro/go-zero/tools/goctl@v1.11.0
-goctl env check --install --verbose
-
-# 2. 初始化（首次）
-go mod init github.com/xiaohang92/malaysia-open-data-api
-make up            # 启动 MySQL（和 Redis，阶段 2 才用）
-make gen-api       # 由 api/mydata.api 生成骨架
-make gen-model     # 由 sql/ 顶层 DDL 生成 model
-go mod tidy
-
-# 3. 按 docs/04-stages.md 阶段 1 的任务逐项实现
+make up       # MySQL 映射到 127.0.0.1:13306
 make run
-make smoke         # 另开终端
+```
+
+`make run` 会启动 API 并立即执行一次燃油价抓取；服务监听 `localhost:8888`。另开一个终端运行 `make smoke` 检查 health、latest 和 history：
+
+```text
+$ make smoke
+curl -fsS localhost:8888/v1/health && echo
+{"status":"ok","datasets":[{"id":"fuelprice","data_as_of":"2026-11-26","ingested_at":"2026-11-28T01:35:02Z","last_run_status":"unchanged","stale":false}]}
+curl -fsS 'localhost:8888/v1/fuel/latest?fuel=ron95,diesel' && echo
+{"effective_date":"2026-11-26","series":"level","prices":[{"fuel":"ron95","value_rm":3.47},{"fuel":"diesel","value_rm":4.47}],"meta":{"source":"Ministry of Finance, Malaysia via data.gov.my","license":"CC BY 4.0","data_as_of":"2026-11-26","ingested_at":"2026-11-28T01:35:02Z"}}
+curl -fsS 'localhost:8888/v1/fuel/history?fuel=ron95&page_size=3' && echo
+{"fuel":"ron95","series":"level","items":[{"effective_date":"2026-11-26","value_rm":3.47},{"effective_date":"2026-11-19","value_rm":3.72},{"effective_date":"2026-11-12","value_rm":3.87}],"page":1,"page_size":3,"total":489,"meta":{"source":"Ministry of Finance, Malaysia via data.gov.my","license":"CC BY 4.0","data_as_of":"2026-11-26","ingested_at":"2026-11-28T01:35:02Z"}}
+```
+
+示例响应对应 2026-11-28 的上游快照；实际日期和 `ingested_at` 会随数据更新。运行普通单元测试与静态检查：
+
+```bash
 make test
 ```
+
+只有修改 `.api` 或 `sql/` DDL 时才需要安装 goctl 并运行 `make gen-api` 或 `make gen-model`；goctl 版本和生成步骤见 [docs/09-go-zero-notes.md](docs/09-go-zero-notes.md)。
 
 ## 待你决定
 
