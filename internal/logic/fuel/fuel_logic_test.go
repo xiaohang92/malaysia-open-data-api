@@ -2,12 +2,12 @@ package fuel
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xiaohang92/malaysia-open-data-api/internal/domain"
+	"github.com/xiaohang92/malaysia-open-data-api/internal/errorx"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/model"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/svc"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/types"
@@ -55,11 +55,18 @@ func TestFuelLatestLogicOrderingAndDataAsOf(t *testing.T) {
 func TestFuelLatestRejectsUnknownFuelAndReturnsNotFound(t *testing.T) {
 	prices, runs := newLogicModels()
 	logic := NewFuelLatestLogic(context.Background(), &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs})
-	if _, err := logic.FuelLatest(&types.FuelLatestReq{Fuel: "ron95,ron100", Series: "level"}); err == nil {
+	_, err := logic.FuelLatest(&types.FuelLatestReq{Fuel: "ron95,ron100", Series: "level"})
+	if err == nil {
 		t.Fatal("FuelLatest accepted unknown fuel")
 	}
-	if _, err := logic.FuelLatest(&types.FuelLatestReq{Fuel: "ron95", Series: "level"}); !errors.Is(err, model.ErrNotFound) {
-		t.Fatalf("FuelLatest empty data error = %v, want ErrNotFound", err)
+	status, body := errorx.Handler(context.Background(), err)
+	if resp, ok := body.(errorx.Response); !ok || status != 400 || resp.Code != 40002 {
+		t.Fatalf("unknown fuel maps to %d, %#v; want 400/40002", status, body)
+	}
+	_, err = logic.FuelLatest(&types.FuelLatestReq{Fuel: "ron95", Series: "level"})
+	status, body = errorx.Handler(context.Background(), err)
+	if resp, ok := body.(errorx.Response); !ok || status != 404 || resp.Code != 40401 {
+		t.Fatalf("empty data maps to %d, %#v; want 404/40401", status, body)
 	}
 }
 

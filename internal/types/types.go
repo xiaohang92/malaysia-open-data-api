@@ -31,7 +31,7 @@ type FuelHistoryItem struct {
 
 type FuelHistoryReq struct {
 	Fuel     string `form:"fuel"` // 必填，单个 fuel_code
-	Series   string `form:"series,default=level,options=level|change_weekly"`
+	Series   string `form:"series,default=level"`
 	From     string `form:"from,optional"` // YYYY-MM-DD，含；格式与 from<=to 在 logic 校验
 	To       string `form:"to,optional"`   // YYYY-MM-DD，含
 	Page     int    `form:"page,default=1,range=[1:10000]"`
@@ -50,7 +50,7 @@ type FuelHistoryResp struct {
 
 type FuelLatestReq struct {
 	Fuel   string `form:"fuel,optional"` // 逗号分隔的 fuel_code；省略 = 全部（R7）
-	Series string `form:"series,default=level,options=level|change_weekly"`
+	Series string `form:"series,default=level"`
 }
 
 type FuelLatestResp struct {

@@ -5,10 +5,12 @@ package fuel
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"github.com/xiaohang92/malaysia-open-data-api/internal/domain"
+	"github.com/xiaohang92/malaysia-open-data-api/internal/errorx"
+	"github.com/xiaohang92/malaysia-open-data-api/internal/model"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/svc"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/types"
 
@@ -32,14 +34,14 @@ func NewFuelLatestLogic(ctx context.Context, svcCtx *svc.ServiceContext) *FuelLa
 
 func (l *FuelLatestLogic) FuelLatest(req *types.FuelLatestReq) (resp *types.FuelLatestResp, err error) {
 	if req == nil {
-		return nil, fmt.Errorf("missing request")
+		return nil, errorx.BadRequest(nil)
 	}
 	series := req.Series
 	if series == "" {
 		series = "level"
 	}
 	if !domain.IsSeriesType(series) {
-		return nil, fmt.Errorf("unknown series %q", series)
+		return nil, errorx.InvalidFuelOrSeries()
 	}
 	fuelCodes, err := requestedFuelCodes(req.Fuel)
 	if err != nil {
@@ -47,6 +49,9 @@ func (l *FuelLatestLogic) FuelLatest(req *types.FuelLatestReq) (resp *types.Fuel
 	}
 	date, err := l.svcCtx.FuelPriceModel.LatestDate(l.ctx, series, fuelCodes)
 	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return nil, errorx.FuelDataNotFound()
+		}
 		return nil, err
 	}
 	rows, err := l.svcCtx.FuelPriceModel.ListByDate(l.ctx, date, series, fuelCodes)
@@ -83,7 +88,7 @@ func requestedFuelCodes(value string) ([]string, error) {
 	for _, raw := range strings.Split(value, ",") {
 		code := strings.TrimSpace(raw)
 		if !domain.IsFuelCode(code) {
-			return nil, fmt.Errorf("unknown fuel code %q", code)
+			return nil, errorx.InvalidFuelOrSeries()
 		}
 		requested[code] = struct{}{}
 	}

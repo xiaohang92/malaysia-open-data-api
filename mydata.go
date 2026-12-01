@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xiaohang92/malaysia-open-data-api/internal/config"
+	"github.com/xiaohang92/malaysia-open-data-api/internal/errorx"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/handler"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/ingest"
 	"github.com/xiaohang92/malaysia-open-data-api/internal/ingest/fuelprice"
@@ -17,6 +18,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
 var configFile = flag.String("f", "etc/mydata-api.yaml", "the config file")
@@ -26,6 +28,7 @@ func main() {
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c)
+	httpx.SetErrorHandlerCtx(errorx.Handler)
 
 	server := rest.MustNewServer(c.RestConf)
 	ctx := svc.NewServiceContext(c)
