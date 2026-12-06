@@ -35,6 +35,12 @@ func FuelDataNotFound() *Error {
 	return New(404, 40401, "fuel price data not found", nil)
 }
 
+func ServiceUnavailable(cause error) *Error {
+	return New(503, 50301, "service temporarily unavailable", cause)
+}
+
+func (e *Error) Status() int { return e.status }
+
 func (e *Error) Error() string { return e.message }
 
 func (e *Error) Unwrap() error { return e.cause }

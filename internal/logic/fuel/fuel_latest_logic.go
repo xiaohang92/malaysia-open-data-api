@@ -47,17 +47,15 @@ func (l *FuelLatestLogic) FuelLatest(req *types.FuelLatestReq) (resp *types.Fuel
 	if err != nil {
 		return nil, err
 	}
-	date, err := l.svcCtx.FuelPriceModel.LatestDate(l.ctx, series, fuelCodes)
+	result, err := l.svcCtx.FuelQueryModel.LatestResult(l.ctx, series, fuelCodes)
 	if err != nil {
 		if errors.Is(err, model.ErrNotFound) {
 			return nil, errorx.FuelDataNotFound()
 		}
-		return nil, err
+		return nil, fuelQueryError(l.ctx, err)
 	}
-	rows, err := l.svcCtx.FuelPriceModel.ListByDate(l.ctx, date, series, fuelCodes)
-	if err != nil {
-		return nil, err
-	}
+	date := result.Rows[0].EffectiveDate
+	rows := result.Rows
 	pricesByCode := make(map[string]float64, len(rows))
 	for _, row := range rows {
 		pricesByCode[row.FuelCode] = row.ValueRm
@@ -68,11 +66,7 @@ func (l *FuelLatestLogic) FuelLatest(req *types.FuelLatestReq) (resp *types.Fuel
 			prices = append(prices, types.FuelPrice{Fuel: code, ValueRm: value})
 		}
 	}
-	meta, err := fuelMeta(l.ctx, l.svcCtx)
-	if err != nil {
-		return nil, err
-	}
-	return &types.FuelLatestResp{EffectiveDate: date.Format("2006-01-02"), Series: series, Prices: prices, Meta: meta}, nil
+	return &types.FuelLatestResp{EffectiveDate: date.Format("2006-01-02"), Series: series, Prices: prices, Meta: fuelMeta(result)}, nil
 }
 
 func requestedFuelCodes(value string) ([]string, error) {

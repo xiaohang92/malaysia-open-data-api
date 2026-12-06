@@ -31,6 +31,10 @@ Ingest:
 CacheRedis:
   - Host: 127.0.0.1:16379
     Type: node
+FuelCache:
+  ResultTTLSeconds: 86400
+  VersionTTLSeconds: 300
+  HTTPMaxAgeSeconds: 300
 # Redis:                  # 分布式锁、限流、用量计数用（redis.RedisConf）
 #   Host: 127.0.0.1:16379
 #   Type: node

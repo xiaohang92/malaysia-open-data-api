@@ -92,7 +92,7 @@ func newIntegrationFuelPriceModel(t *testing.T) FuelPriceModel {
 	if _, err := db.ExecContext(ctx, string(schema)); err != nil {
 		t.Fatalf("apply sql/001_init.sql: %v", err)
 	}
-	return NewFuelPriceModel(sqlx.NewSqlConnFromDB(db), cacheConf)
+	return NewFuelPriceModel(sqlx.NewSqlConnFromDB(db), cacheConf, 300, time.Minute)
 }
 
 func integrationDate(t *testing.T, value string) time.Time {
@@ -337,5 +337,51 @@ func TestDateRoundTrip(t *testing.T) {
 	}
 	if formatted := got.EffectiveDate.Format("2006-01-02"); formatted != "1999-01-01" {
 		t.Errorf("round-trip date = %s, want 1999-01-01", formatted)
+	}
+}
+
+func TestFuelQueryCacheFollowsCommittedIngest(t *testing.T) {
+	prices := newIntegrationFuelPriceModel(t)
+	ctx := context.Background()
+	versions := redis.MustNewRedis(integrationCache(t)[0].RedisConf)
+	if _, err := versions.DelCtx(ctx, fuelVersionKey); err != nil {
+		t.Fatal(err)
+	}
+	date := integrationDate(t, "1999-01-01")
+	fuels := []string{"ron95"}
+	if _, err := prices.LatestResult(ctx, "level", fuels); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("latest on empty dataset: %v", err)
+	}
+	finished := date.Add(time.Hour)
+	row := FuelPrice{EffectiveDate: date, SeriesType: "level", FuelCode: "ron95", ValueRm: 3.72}
+	run := &IngestRun{DatasetId: "fuelprice", Status: "success", StartedAt: date, FinishedAt: finished}
+	if err := prices.ApplyIngest(ctx, []FuelPrice{row}, run); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := prices.LatestResult(ctx, "level", fuels)
+	if err != nil || len(latest.Rows) != 1 || latest.Rows[0].ValueRm != 3.72 {
+		t.Fatalf("latest after initial ingest: %+v, %v", latest, err)
+	}
+	history, err := prices.HistoryResult(ctx, "ron95", "level", &date, &date, 1, 50)
+	if err != nil || history.Total != 1 || len(history.Rows) != 1 || history.Rows[0].ValueRm != 3.72 {
+		t.Fatalf("history before revision: %+v, %v", history, err)
+	}
+	row.ValueRm = 3.73
+	run.FinishedAt = finished.Add(time.Hour)
+	if err := prices.ApplyIngest(ctx, []FuelPrice{row}, run); err != nil {
+		t.Fatal(err)
+	}
+	history, err = prices.HistoryResult(ctx, "ron95", "level", &date, &date, 1, 50)
+	if err != nil || len(history.Rows) != 1 || history.Rows[0].ValueRm != 3.73 {
+		t.Fatalf("history after revision: %+v, %v", history, err)
+	}
+	run.Status = "unchanged"
+	run.FinishedAt = finished.Add(2 * time.Hour)
+	if err := prices.ApplyIngest(ctx, nil, run); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = prices.LatestResult(ctx, "level", fuels)
+	if err != nil || !latest.IngestedAt.Valid || !latest.IngestedAt.Time.Equal(run.FinishedAt) {
+		t.Fatalf("latest after unchanged ingest: %+v, %v", latest, err)
 	}
 }

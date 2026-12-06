@@ -2,6 +2,7 @@ package fuel
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -27,14 +28,14 @@ func TestFuelCodesLogic(t *testing.T) {
 }
 
 func TestFuelLatestLogicOrderingAndDataAsOf(t *testing.T) {
-	prices, runs := newLogicModels()
+	prices := newLogicModels()
 	requested := []string{"ron95", "ron97"}
 	prices.dates[dateKey("level", requested)] = date("1999-01-03")
 	prices.rowsByDate = []model.FuelPrice{
 		{FuelCode: "ron97", ValueRm: 2.20},
 		{FuelCode: "ron95", ValueRm: 1.10},
 	}
-	ctx := &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs}
+	ctx := &svc.ServiceContext{FuelQueryModel: prices}
 	resp, err := NewFuelLatestLogic(context.Background(), ctx).FuelLatest(&types.FuelLatestReq{Fuel: "ron97,ron95,ron97", Series: "level"})
 	if err != nil {
 		t.Fatal(err)
@@ -51,8 +52,8 @@ func TestFuelLatestLogicOrderingAndDataAsOf(t *testing.T) {
 }
 
 func TestFuelLatestRejectsUnknownFuelAndReturnsNotFound(t *testing.T) {
-	prices, runs := newLogicModels()
-	logic := NewFuelLatestLogic(context.Background(), &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs})
+	prices := newLogicModels()
+	logic := NewFuelLatestLogic(context.Background(), &svc.ServiceContext{FuelQueryModel: prices})
 	_, err := logic.FuelLatest(&types.FuelLatestReq{Fuel: "ron95,ron100", Series: "level"})
 	if err == nil {
 		t.Fatal("FuelLatest accepted unknown fuel")
@@ -69,10 +70,10 @@ func TestFuelLatestRejectsUnknownFuelAndReturnsNotFound(t *testing.T) {
 }
 
 func TestFuelHistoryLogicBoundsAndEmptyItems(t *testing.T) {
-	prices, runs := newLogicModels()
+	prices := newLogicModels()
 	prices.historyRows = []model.FuelPrice{{EffectiveDate: date("1999-01-03"), ValueRm: 1.23}}
 	prices.historyTotal = 5
-	ctx := &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs}
+	ctx := &svc.ServiceContext{FuelQueryModel: prices}
 	resp, err := NewFuelHistoryLogic(context.Background(), ctx).FuelHistory(&types.FuelHistoryReq{
 		Fuel: "ron95", Series: "level", From: "1999-01-01", To: "1999-01-04", Page: 2, PageSize: 2,
 	})
@@ -98,8 +99,8 @@ func TestFuelHistoryLogicBoundsAndEmptyItems(t *testing.T) {
 }
 
 func TestFuelHistoryRejectsBadRange(t *testing.T) {
-	prices, runs := newLogicModels()
-	logic := NewFuelHistoryLogic(context.Background(), &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs})
+	prices := newLogicModels()
+	logic := NewFuelHistoryLogic(context.Background(), &svc.ServiceContext{FuelQueryModel: prices})
 	for _, req := range []*types.FuelHistoryReq{
 		{Fuel: "ron95,ron97", Series: "level", Page: 1, PageSize: 10},
 		{Fuel: "ron95", Series: "level", From: "1999-01-02", To: "1999-01-01", Page: 1, PageSize: 10},
@@ -121,51 +122,38 @@ type logicFuelPrices struct {
 	from, to     *time.Time
 }
 
-func (m *logicFuelPrices) LatestDate(_ context.Context, series string, codes []string) (time.Time, error) {
+func (m *logicFuelPrices) LatestResult(_ context.Context, series string, codes []string) (model.FuelQueryResult, error) {
 	m.latestCalls = append(m.latestCalls, append([]string(nil), codes...))
-	date, ok := m.dates[dateKey(series, codes)]
+	effectiveDate, ok := m.dates[dateKey(series, codes)]
 	if !ok {
-		return time.Time{}, model.ErrNotFound
+		return model.FuelQueryResult{}, model.ErrNotFound
 	}
-	return date, nil
+	rows := append([]model.FuelPrice(nil), m.rowsByDate...)
+	for i := range rows {
+		rows[i].EffectiveDate = effectiveDate
+	}
+	return model.FuelQueryResult{
+		Rows:       rows,
+		DataAsOf:   sql.NullTime{Time: date("1999-01-04"), Valid: true},
+		IngestedAt: sql.NullTime{Time: time.Date(1999, 1, 4, 3, 0, 0, 0, time.UTC), Valid: true},
+	}, nil
 }
 
-func (m *logicFuelPrices) ListByDate(context.Context, time.Time, string, []string) ([]model.FuelPrice, error) {
-	return m.rowsByDate, nil
-}
-
-func (m *logicFuelPrices) History(_ context.Context, _, _ string, from, to *time.Time, _, _ int) ([]model.FuelPrice, int64, error) {
+func (m *logicFuelPrices) HistoryResult(_ context.Context, _, _ string, from, to *time.Time, _, _ int) (model.FuelQueryResult, error) {
 	m.from, m.to = from, to
-	return m.historyRows, m.historyTotal, nil
+	return model.FuelQueryResult{Rows: m.historyRows, Total: m.historyTotal}, nil
 }
 
-func (*logicFuelPrices) ListAllForDataset(context.Context) ([]model.FuelPrice, error) {
-	return nil, nil
-}
-func (*logicFuelPrices) ApplyIngest(context.Context, []model.FuelPrice, *model.IngestRun) error {
-	return nil
-}
-
-type logicIngestRuns struct{ latest *model.IngestRun }
-
-func (m *logicIngestRuns) LatestForDataset(context.Context, string) (*model.IngestRun, error) {
-	return m.latest, nil
-}
-func (m *logicIngestRuns) LatestSuccessfulForDataset(context.Context, string) (*model.IngestRun, error) {
-	return m.latest, nil
-}
-
-func newLogicModels() (*logicFuelPrices, *logicIngestRuns) {
+func newLogicModels() *logicFuelPrices {
 	all := domain.FuelCodes()
 	codes := make([]string, 0, len(all))
 	for _, item := range all {
 		codes = append(codes, item.Code)
 	}
-	runs := &logicIngestRuns{latest: &model.IngestRun{FinishedAt: time.Date(1999, 1, 4, 3, 0, 0, 0, time.UTC)}}
 	return &logicFuelPrices{dates: map[string]time.Time{
 		dateKey("level", codes):         date("1999-01-04"),
 		dateKey("change_weekly", codes): date("1999-01-02"),
-	}}, runs
+	}}
 }
 
 func dateKey(series string, codes []string) string { return series + ":" + strings.Join(codes, ",") }

@@ -2,12 +2,15 @@ package model
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/cache"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -18,6 +21,8 @@ type (
 	// and implement the added methods in customFuelPriceModel.
 	FuelPriceModel interface {
 		fuelPriceModel
+		LatestResult(context.Context, string, []string) (FuelQueryResult, error)
+		HistoryResult(context.Context, string, string, *time.Time, *time.Time, int, int) (FuelQueryResult, error)
 		LatestDate(ctx context.Context, seriesType string, fuelCodes []string) (time.Time, error)
 		ListByDate(ctx context.Context, date time.Time, seriesType string, fuelCodes []string) ([]FuelPrice, error)
 		History(ctx context.Context, fuelCode, seriesType string, from, to *time.Time, page, pageSize int) ([]FuelPrice, int64, error)
@@ -29,13 +34,17 @@ type (
 
 	customFuelPriceModel struct {
 		*defaultFuelPriceModel
+		versions   *redis.Redis
+		versionTTL int
 	}
 )
 
 // NewFuelPriceModel returns a model for the database table.
-func NewFuelPriceModel(conn sqlx.SqlConn, c cache.CacheConf) FuelPriceModel {
+func NewFuelPriceModel(conn sqlx.SqlConn, c cache.CacheConf, versionTTL int, resultTTL time.Duration) FuelPriceModel {
 	return &customFuelPriceModel{
-		defaultFuelPriceModel: newFuelPriceModel(conn, c),
+		defaultFuelPriceModel: newFuelPriceModel(conn, c, cache.WithExpiry(resultTTL)),
+		versions:              redis.MustNewRedis(c[0].RedisConf),
+		versionTTL:            versionTTL,
 	}
 }
 
@@ -135,7 +144,7 @@ func (m *customFuelPriceModel) ApplyIngest(ctx context.Context, rows []FuelPrice
 	if run == nil {
 		return fmt.Errorf("ingest run is nil")
 	}
-	return m.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
+	err := m.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if err := m.withSession(session).BatchUpsert(ctx, rows); err != nil {
 			return err
 		}
@@ -144,6 +153,13 @@ func (m *customFuelPriceModel) ApplyIngest(ctx context.Context, rows []FuelPrice
 			run.DatasetId, run.Status, run.StartedAt, run.FinishedAt, run.HttpStatus, run.HttpEtag, run.BodySha256, run.RowsParsed, run.RowsInserted, run.RowsUpdated, run.RowsUnchanged, run.RowsMissingUpstream, run.Warnings, run.ErrorMessage)
 		return err
 	})
+	if err == nil && (run.Status == "success" || run.Status == "unchanged") {
+		if cacheErr := m.versions.SetexCtx(ctx, fuelVersionKey, rand.Text(), m.versionTTL); cacheErr != nil {
+			// shortcut: the old version can survive until expiry, add durable invalidation if that window is unacceptable.
+			logx.WithContext(ctx).Errorw("fuel prices committed but cache version update failed", logx.Field("error", cacheErr))
+		}
+	}
+	return err
 }
 
 func inPlaceholders(n int) string {

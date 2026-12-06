@@ -67,20 +67,17 @@ func (l *FuelHistoryLogic) FuelHistory(req *types.FuelHistoryReq) (resp *types.F
 	if from != nil && to != nil && from.After(*to) {
 		return nil, errorx.BadRequest(nil)
 	}
-	rows, total, err := l.svcCtx.FuelPriceModel.History(l.ctx, fuelCode, series, from, to, req.Page, req.PageSize)
+	result, err := l.svcCtx.FuelQueryModel.HistoryResult(l.ctx, fuelCode, series, from, to, req.Page, req.PageSize)
 	if err != nil {
-		return nil, err
+		return nil, fuelQueryError(l.ctx, err)
 	}
-	meta, err := fuelMeta(l.ctx, l.svcCtx)
-	if err != nil {
-		return nil, err
-	}
+	rows := result.Rows
 	items := make([]types.FuelHistoryItem, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, types.FuelHistoryItem{EffectiveDate: row.EffectiveDate.Format("2006-01-02"), ValueRm: row.ValueRm})
 	}
 	return &types.FuelHistoryResp{
 		Fuel: fuelCode, Series: series, Items: items, Page: req.Page,
-		PageSize: req.PageSize, Total: total, Meta: meta,
+		PageSize: req.PageSize, Total: result.Total, Meta: fuelMeta(result),
 	}, nil
 }

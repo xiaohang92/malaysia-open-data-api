@@ -20,6 +20,11 @@ type FuelPriceModel interface {
 	ApplyIngest(context.Context, []model.FuelPrice, *model.IngestRun) error
 }
 
+type FuelQueryModel interface {
+	LatestResult(context.Context, string, []string) (model.FuelQueryResult, error)
+	HistoryResult(context.Context, string, string, *time.Time, *time.Time, int, int) (model.FuelQueryResult, error)
+}
+
 type IngestRunModel interface {
 	LatestForDataset(context.Context, string) (*model.IngestRun, error)
 	LatestSuccessfulForDataset(context.Context, string) (*model.IngestRun, error)
@@ -28,14 +33,17 @@ type IngestRunModel interface {
 type ServiceContext struct {
 	Config         config.Config
 	FuelPriceModel FuelPriceModel
+	FuelQueryModel FuelQueryModel
 	IngestRunModel IngestRunModel
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
 	conn := sqlx.NewMysql(c.Mysql.DataSource)
+	prices := model.NewFuelPriceModel(conn, c.CacheRedis, c.FuelCache.VersionTTLSeconds, time.Duration(c.FuelCache.ResultTTLSeconds)*time.Second)
 	return &ServiceContext{
 		Config:         c,
-		FuelPriceModel: model.NewFuelPriceModel(conn, c.CacheRedis),
+		FuelPriceModel: prices,
+		FuelQueryModel: prices,
 		IngestRunModel: model.NewIngestRunModel(conn, c.CacheRedis),
 	}
 }

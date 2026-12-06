@@ -15,7 +15,7 @@
 | 金额 | JSON 数字，2 位小数，单位 RM |
 | 署名 | 数据接口都带 `meta.source`、`meta.license`（R9） |
 | 请求 ID | go-zero 的 trace 中间件会把 trace 上下文注入响应头（W3C `traceparent`；以实测为准），排错时让调用方提供 |
-| 缓存（阶段 2 起） | 数据接口返回 `ETag`、`Cache-Control: public, max-age=300`；带 `If-None-Match` 命中返回 304 |
+| 缓存（阶段 2 起） | `latest` 和 `history` 成功响应返回 `ETag`、`Cache-Control: public, max-age=300`；`If-None-Match` 命中返回 304，响应无 body |
 | 鉴权（阶段 3 起） | 数据接口：`X-API-Key`；账号接口：`Authorization: Bearer <JWT>` |
 | 限流头（阶段 3 起） | 429 响应带 `Retry-After`（秒）。`X-RateLimit-*` 头暂不做（PeriodLimit 不返回剩余次数，要做得自己写 Lua） |
 
@@ -142,7 +142,7 @@
 | 429 | 42902 | 3 | 当日额度用尽 |
 | 429 | 42903 | 3 | 匿名访问（按 IP）超限，或注册/登录尝试过多 |
 | 500 | 50001 | 1 | 内部错误（细节只进日志） |
-| 503 | 50301 | 2 | 依赖不可用或被降载（Redis/DB 故障、go-zero 降载/熔断触发）；带 `Retry-After` |
+| 503 | 50301 | 2 | `latest` 或 `history` 的 Redis 或 MySQL 查询依赖不可用；带 `Retry-After: 1` |
 
 注：go-zero 内置的降载、熔断、超时中间件直接写 503（v1.11.0 源码已核对），不经过你的错误处理器，body 不是上面的格式。要统一格式得自己处理，阶段 6 再决定（10 P4）。
 

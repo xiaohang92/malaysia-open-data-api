@@ -70,3 +70,11 @@ key 是 ≥190 bit 随机数，不怕字典攻击；每个请求都要验证，�
 
 ## D21 `unchanged` 运行记录保留响应体哈希
 200 响应即使判定为 `unchanged`，也将本次计算的 `body_sha256` 写入运行记录，保证后续哈希比较可继续使用。304 没有响应体时沿用最近一次已知哈希（若存在）；哈希的设置由 ingest 编排层负责。
+
+## D22 燃油查询缓存按数据版本失效
+
+`latest` 和 `history` 在参数校验后使用规范化参数和 Redis 数据版本组成缓存 key。每个 API 进程通过 SingleFlight 合并同一冷 key 的并发回源，单条 SQL 同时读取价格、总数（仅 history）和数据时效。空历史结果正常缓存，无最新价格时由 go-zero 写入未找到占位。
+
+每次 `success` 或 `unchanged` 的 MySQL 事务提交后更换 Redis 版本，因为两种结果都更新 `meta.ingested_at`。并发读取旧版本时只会填充旧 key。版本用随机值并设 300 秒 TTL，版本过期或 Redis 重新启动后不会复用旧 key。查询结果 TTL 默认一天，由 go-zero 加抖动。
+
+Redis 读取失败时，`latest` 和 `history` 返回 HTTP 503 / `50301`，不回源 MySQL。价格抓取和健康检查继续使用 MySQL。如果事务已提交但版本更新失败，记录错误并保留提交，旧版本最多存活到原有的 300 秒 TTL。

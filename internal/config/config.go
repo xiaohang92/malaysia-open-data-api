@@ -11,6 +11,7 @@ import (
 type Config struct {
 	rest.RestConf
 	CacheRedis cache.CacheConf
+	FuelCache  FuelCacheConfig
 	Mysql      MysqlConfig
 	Ingest     IngestConfig
 }
@@ -31,4 +32,10 @@ type FuelpriceConfig struct {
 	TimeoutSeconds int
 	MaxRetries     int
 	UserAgent      string
+}
+
+type FuelCacheConfig struct {
+	ResultTTLSeconds  int `json:",range=[1:]"`
+	VersionTTLSeconds int `json:",range=[1:]"`
+	HTTPMaxAgeSeconds int `json:",range=[1:]"`
 }

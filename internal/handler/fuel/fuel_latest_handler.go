@@ -25,9 +25,9 @@ func FuelLatestHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		l := fuel.NewFuelLatestLogic(r.Context(), svcCtx)
 		resp, err := l.FuelLatest(&req)
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
-		} else {
-			httpx.OkJsonCtx(r.Context(), w, resp)
+			writeFuelError(w, r, err)
+			return
 		}
+		writeFuelResponse(w, r, resp, svcCtx.Config.FuelCache.HTTPMaxAgeSeconds)
 	}
 }
