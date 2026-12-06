@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/zeromicro/go-zero/core/stores/cache"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -26,20 +27,23 @@ type (
 )
 
 // NewIngestRunModel returns a model for the database table.
-func NewIngestRunModel(conn sqlx.SqlConn) IngestRunModel {
+func NewIngestRunModel(conn sqlx.SqlConn, c cache.CacheConf) IngestRunModel {
 	return &customIngestRunModel{
-		defaultIngestRunModel: newIngestRunModel(conn),
+		defaultIngestRunModel: newIngestRunModel(conn, c),
 	}
 }
 
 func (m *customIngestRunModel) withSession(session sqlx.Session) IngestRunModel {
-	return NewIngestRunModel(sqlx.NewSqlConnFromSession(session))
+	return &customIngestRunModel{defaultIngestRunModel: &defaultIngestRunModel{
+		CachedConn: m.WithSession(session),
+		table:      m.table,
+	}}
 }
 
 func (m *customIngestRunModel) LatestForDataset(ctx context.Context, datasetID string) (*IngestRun, error) {
 	var row IngestRun
 	query := fmt.Sprintf("select %s from %s where `dataset_id` = ? order by `finished_at` desc, `id` desc limit 1", ingestRunRows, m.table)
-	if err := m.conn.QueryRowCtx(ctx, &row, query, datasetID); err != nil {
+	if err := m.QueryRowNoCacheCtx(ctx, &row, query, datasetID); err != nil {
 		if errors.Is(err, sqlx.ErrNotFound) {
 			return nil, ErrNotFound
 		}
@@ -51,7 +55,7 @@ func (m *customIngestRunModel) LatestForDataset(ctx context.Context, datasetID s
 func (m *customIngestRunModel) LatestSuccessfulForDataset(ctx context.Context, datasetID string) (*IngestRun, error) {
 	var row IngestRun
 	query := fmt.Sprintf("select %s from %s where `dataset_id` = ? and `status` in ('success', 'unchanged') order by `finished_at` desc, `id` desc limit 1", ingestRunRows, m.table)
-	if err := m.conn.QueryRowCtx(ctx, &row, query, datasetID); err != nil {
+	if err := m.QueryRowNoCacheCtx(ctx, &row, query, datasetID); err != nil {
 		if errors.Is(err, sqlx.ErrNotFound) {
 			return nil, ErrNotFound
 		}
@@ -59,4 +63,3 @@ func (m *customIngestRunModel) LatestSuccessfulForDataset(ctx context.Context, d
 	}
 	return &row, nil
 }
-

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeromicro/go-zero/core/stores/cache"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -32,14 +33,17 @@ type (
 )
 
 // NewFuelPriceModel returns a model for the database table.
-func NewFuelPriceModel(conn sqlx.SqlConn) FuelPriceModel {
+func NewFuelPriceModel(conn sqlx.SqlConn, c cache.CacheConf) FuelPriceModel {
 	return &customFuelPriceModel{
-		defaultFuelPriceModel: newFuelPriceModel(conn),
+		defaultFuelPriceModel: newFuelPriceModel(conn, c),
 	}
 }
 
 func (m *customFuelPriceModel) withSession(session sqlx.Session) FuelPriceModel {
-	return NewFuelPriceModel(sqlx.NewSqlConnFromSession(session))
+	return &customFuelPriceModel{defaultFuelPriceModel: &defaultFuelPriceModel{
+		CachedConn: m.WithSession(session),
+		table:      m.table,
+	}}
 }
 
 func (m *customFuelPriceModel) LatestDate(ctx context.Context, seriesType string, fuelCodes []string) (time.Time, error) {
@@ -53,7 +57,7 @@ func (m *customFuelPriceModel) LatestDate(ctx context.Context, seriesType string
 	var latest struct {
 		Date sql.NullTime `db:"latest_date"`
 	}
-	if err := m.conn.QueryRowCtx(ctx, &latest, query, args...); err != nil {
+	if err := m.QueryRowNoCacheCtx(ctx, &latest, query, args...); err != nil {
 		return time.Time{}, err
 	}
 	if !latest.Date.Valid {
@@ -70,7 +74,7 @@ func (m *customFuelPriceModel) ListByDate(ctx context.Context, date time.Time, s
 	args = append(args, stringArgs(fuelCodes)...)
 	query := fmt.Sprintf("select %s from %s where `effective_date` = ? and `series_type` = ? and `fuel_code` in (%s) order by `fuel_code`", fuelPriceRows, m.table, inPlaceholders(len(fuelCodes)))
 	var rows []FuelPrice
-	if err := m.conn.QueryRowsCtx(ctx, &rows, query, args...); err != nil {
+	if err := m.QueryRowsNoCacheCtx(ctx, &rows, query, args...); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -92,13 +96,13 @@ func (m *customFuelPriceModel) History(ctx context.Context, fuelCode, seriesType
 	}
 	condition := strings.Join(where, " and ")
 	var total int64
-	if err := m.conn.QueryRowCtx(ctx, &total, fmt.Sprintf("select count(*) from %s where %s", m.table, condition), args...); err != nil {
+	if err := m.QueryRowNoCacheCtx(ctx, &total, fmt.Sprintf("select count(*) from %s where %s", m.table, condition), args...); err != nil {
 		return nil, 0, err
 	}
 	args = append(args, pageSize, (page-1)*pageSize)
 	query := fmt.Sprintf("select %s from %s where %s order by `effective_date` desc limit ? offset ?", fuelPriceRows, m.table, condition)
 	var rows []FuelPrice
-	if err := m.conn.QueryRowsCtx(ctx, &rows, query, args...); err != nil {
+	if err := m.QueryRowsNoCacheCtx(ctx, &rows, query, args...); err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil
@@ -107,7 +111,7 @@ func (m *customFuelPriceModel) History(ctx context.Context, fuelCode, seriesType
 func (m *customFuelPriceModel) ListAllForDataset(ctx context.Context) ([]FuelPrice, error) {
 	var rows []FuelPrice
 	query := fmt.Sprintf("select %s from %s order by `effective_date`, `series_type`, `fuel_code`", fuelPriceRows, m.table)
-	if err := m.conn.QueryRowsCtx(ctx, &rows, query); err != nil {
+	if err := m.QueryRowsNoCacheCtx(ctx, &rows, query); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -123,7 +127,7 @@ func (m *customFuelPriceModel) BatchUpsert(ctx context.Context, rows []FuelPrice
 	for _, row := range rows {
 		args = append(args, row.EffectiveDate, row.SeriesType, row.FuelCode, row.ValueRm)
 	}
-	_, err := m.conn.ExecCtx(ctx, query, args...)
+	_, err := m.ExecNoCacheCtx(ctx, query, args...)
 	return err
 }
 
@@ -131,11 +135,13 @@ func (m *customFuelPriceModel) ApplyIngest(ctx context.Context, rows []FuelPrice
 	if run == nil {
 		return fmt.Errorf("ingest run is nil")
 	}
-	return m.conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
+	return m.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if err := m.withSession(session).BatchUpsert(ctx, rows); err != nil {
 			return err
 		}
-		_, err := NewIngestRunModel(sqlx.NewSqlConnFromSession(session)).Insert(ctx, run)
+		// The generated Insert deletes a Redis key before the SQL transaction commits.
+		_, err := session.ExecCtx(ctx, "insert into `ingest_run` ("+ingestRunRowsExpectAutoSet+") values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			run.DatasetId, run.Status, run.StartedAt, run.FinishedAt, run.HttpStatus, run.HttpEtag, run.BodySha256, run.RowsParsed, run.RowsInserted, run.RowsUpdated, run.RowsUnchanged, run.RowsMissingUpstream, run.Warnings, run.ErrorMessage)
 		return err
 	})
 }

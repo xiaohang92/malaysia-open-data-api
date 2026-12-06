@@ -28,9 +28,9 @@ Ingest:
     UserAgent: mydata-api/0.1 (+https://github.com/<you>/mydata-api)
 
 # ---------- 阶段 2 起 ----------
-# CacheRedis:             # sqlc.CachedConn 用（cache.CacheConf）
-#   - Host: 127.0.0.1:16379
-#     Type: node
+CacheRedis:
+  - Host: 127.0.0.1:16379
+    Type: node
 # Redis:                  # 分布式锁、限流、用量计数用（redis.RedisConf）
 #   Host: 127.0.0.1:16379
 #   Type: node

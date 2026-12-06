@@ -1,6 +1,6 @@
 # 04 阶段与任务
 
-CURRENT_STAGE: 1
+CURRENT_STAGE: 2
 
 > **任务清单与完成标志的唯一来源。** 没有时间表：一个阶段的“完成标志”全部达成才进入下一阶段；允许回头重构。
 > AI 助手只处理 `CURRENT_STAGE` 的范围。进入下一阶段时：改上面这一行，把 `sql/planned/` 里对应的迁移移到 `sql/` 顶层。
@@ -52,7 +52,7 @@ CURRENT_STAGE: 1
 **目标**：给读路径加 Redis 缓存，处理穿透、击穿、雪崩，并**用数字证明**。
 
 **任务**
-- [ ] 2.1 配置 `CacheRedis`；`make gen-model CACHE=1` 重新生成带缓存的 model，并手动改 `*_model.go` 里的构造函数（10 P5）
+- [x] 2.1 配置 `CacheRedis`；`make gen-model CACHE=1` 重新生成带缓存的 model，并手动改 `*_model.go` 里的构造函数（10 P5）
 - [ ] 2.2 设计缓存 key（07 §4.2），`latest` / `history` 用 `CachedConn.QueryRowCtx` 缓存整个结果
 - [ ] 2.3 ingest 成功写入后 `DelCacheCtx` 相关 key（或递增版本号，见 07 §4.3）
 - [ ] 2.4 读源码：`core/stores/cache/cachenode.go` 的 `doTake`（SingleFlight 合并、`*` 未找到占位、TTL ±5% 抖动、Redis 出错时直接返回错误）

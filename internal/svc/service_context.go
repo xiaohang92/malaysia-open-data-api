@@ -35,7 +35,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	conn := sqlx.NewMysql(c.Mysql.DataSource)
 	return &ServiceContext{
 		Config:         c,
-		FuelPriceModel: model.NewFuelPriceModel(conn),
-		IngestRunModel: model.NewIngestRunModel(conn),
+		FuelPriceModel: model.NewFuelPriceModel(conn, c.CacheRedis),
+		IngestRunModel: model.NewIngestRunModel(conn, c.CacheRedis),
 	}
 }

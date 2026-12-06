@@ -171,11 +171,12 @@ go-zero v1.11.0 的 `QueryRowCtx` 不把裸 `sql.NullTime` 当作标量；真实
 
 ## 五、真实 MySQL 集成验证
 
-测试位于 `internal/model/fuel_price_model_integration_test.go`，使用 `//go:build integration` 隔离。`MYDATA_TEST_DSN` 未设置时会跳过；设置时只接受 `mydata_test`，每个测试开始前重建该库并执行 `sql/001_init.sql`。普通 `make test` 不会连接外部服务。
+测试位于 `internal/model/fuel_price_model_integration_test.go`，使用 `//go:build integration` 隔离。`MYDATA_TEST_DSN` 未设置时会跳过；设置时只接受 `mydata_test`，每个测试开始前重建该库并执行 `sql/001_init.sql`。缓存版 model 的集成测试需要 `MYDATA_TEST_REDIS_ADDR` 指向独立测试 Redis。普通 `make test` 不会连接外部服务。
 
 运行方式：
 
 ```sh
+MYDATA_TEST_REDIS_ADDR=127.0.0.1:16379 \
 MYDATA_TEST_DSN='user:password@tcp(127.0.0.1:13306)/mydata_test?charset=utf8mb4&parseTime=true&loc=UTC&multiStatements=true' make test-integration
 make test
 ```

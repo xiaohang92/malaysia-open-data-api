@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/zeromicro/go-zero/core/stores/builder"
+	"github.com/zeromicro/go-zero/core/stores/cache"
+	"github.com/zeromicro/go-zero/core/stores/sqlc"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/core/stringx"
 )
@@ -21,6 +23,8 @@ var (
 	ingestRunRows                = strings.Join(ingestRunFieldNames, ",")
 	ingestRunRowsExpectAutoSet   = strings.Join(stringx.Remove(ingestRunFieldNames, "`id`", "`create_at`", "`create_time`", "`created_at`", "`update_at`", "`update_time`", "`updated_at`"), ",")
 	ingestRunRowsWithPlaceHolder = strings.Join(stringx.Remove(ingestRunFieldNames, "`id`", "`create_at`", "`create_time`", "`created_at`", "`update_at`", "`update_time`", "`updated_at`"), "=?,") + "=?"
+
+	cacheIngestRunIdPrefix = "cache:ingestRun:id:"
 )
 
 type (
@@ -32,7 +36,7 @@ type (
 	}
 
 	defaultIngestRunModel struct {
-		conn  sqlx.SqlConn
+		sqlc.CachedConn
 		table string
 	}
 
@@ -55,27 +59,33 @@ type (
 	}
 )
 
-func newIngestRunModel(conn sqlx.SqlConn) *defaultIngestRunModel {
+func newIngestRunModel(conn sqlx.SqlConn, c cache.CacheConf, opts ...cache.Option) *defaultIngestRunModel {
 	return &defaultIngestRunModel{
-		conn:  conn,
-		table: "`ingest_run`",
+		CachedConn: sqlc.NewConn(conn, c, opts...),
+		table:      "`ingest_run`",
 	}
 }
 
 func (m *defaultIngestRunModel) Delete(ctx context.Context, id uint64) error {
-	query := fmt.Sprintf("delete from %s where `id` = ?", m.table)
-	_, err := m.conn.ExecCtx(ctx, query, id)
+	ingestRunIdKey := fmt.Sprintf("%s%v", cacheIngestRunIdPrefix, id)
+	_, err := m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("delete from %s where `id` = ?", m.table)
+		return conn.ExecCtx(ctx, query, id)
+	}, ingestRunIdKey)
 	return err
 }
 
 func (m *defaultIngestRunModel) FindOne(ctx context.Context, id uint64) (*IngestRun, error) {
-	query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", ingestRunRows, m.table)
+	ingestRunIdKey := fmt.Sprintf("%s%v", cacheIngestRunIdPrefix, id)
 	var resp IngestRun
-	err := m.conn.QueryRowCtx(ctx, &resp, query, id)
+	err := m.QueryRowCtx(ctx, &resp, ingestRunIdKey, func(ctx context.Context, conn sqlx.SqlConn, v any) error {
+		query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", ingestRunRows, m.table)
+		return conn.QueryRowCtx(ctx, v, query, id)
+	})
 	switch err {
 	case nil:
 		return &resp, nil
-	case sqlx.ErrNotFound:
+	case sqlc.ErrNotFound:
 		return nil, ErrNotFound
 	default:
 		return nil, err
@@ -83,15 +93,30 @@ func (m *defaultIngestRunModel) FindOne(ctx context.Context, id uint64) (*Ingest
 }
 
 func (m *defaultIngestRunModel) Insert(ctx context.Context, data *IngestRun) (sql.Result, error) {
-	query := fmt.Sprintf("insert into %s (%s) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", m.table, ingestRunRowsExpectAutoSet)
-	ret, err := m.conn.ExecCtx(ctx, query, data.DatasetId, data.Status, data.StartedAt, data.FinishedAt, data.HttpStatus, data.HttpEtag, data.BodySha256, data.RowsParsed, data.RowsInserted, data.RowsUpdated, data.RowsUnchanged, data.RowsMissingUpstream, data.Warnings, data.ErrorMessage)
+	ingestRunIdKey := fmt.Sprintf("%s%v", cacheIngestRunIdPrefix, data.Id)
+	ret, err := m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("insert into %s (%s) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", m.table, ingestRunRowsExpectAutoSet)
+		return conn.ExecCtx(ctx, query, data.DatasetId, data.Status, data.StartedAt, data.FinishedAt, data.HttpStatus, data.HttpEtag, data.BodySha256, data.RowsParsed, data.RowsInserted, data.RowsUpdated, data.RowsUnchanged, data.RowsMissingUpstream, data.Warnings, data.ErrorMessage)
+	}, ingestRunIdKey)
 	return ret, err
 }
 
 func (m *defaultIngestRunModel) Update(ctx context.Context, data *IngestRun) error {
-	query := fmt.Sprintf("update %s set %s where `id` = ?", m.table, ingestRunRowsWithPlaceHolder)
-	_, err := m.conn.ExecCtx(ctx, query, data.DatasetId, data.Status, data.StartedAt, data.FinishedAt, data.HttpStatus, data.HttpEtag, data.BodySha256, data.RowsParsed, data.RowsInserted, data.RowsUpdated, data.RowsUnchanged, data.RowsMissingUpstream, data.Warnings, data.ErrorMessage, data.Id)
+	ingestRunIdKey := fmt.Sprintf("%s%v", cacheIngestRunIdPrefix, data.Id)
+	_, err := m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("update %s set %s where `id` = ?", m.table, ingestRunRowsWithPlaceHolder)
+		return conn.ExecCtx(ctx, query, data.DatasetId, data.Status, data.StartedAt, data.FinishedAt, data.HttpStatus, data.HttpEtag, data.BodySha256, data.RowsParsed, data.RowsInserted, data.RowsUpdated, data.RowsUnchanged, data.RowsMissingUpstream, data.Warnings, data.ErrorMessage, data.Id)
+	}, ingestRunIdKey)
 	return err
+}
+
+func (m *defaultIngestRunModel) formatPrimary(primary any) string {
+	return fmt.Sprintf("%s%v", cacheIngestRunIdPrefix, primary)
+}
+
+func (m *defaultIngestRunModel) queryPrimary(ctx context.Context, conn sqlx.SqlConn, v, primary any) error {
+	query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", ingestRunRows, m.table)
+	return conn.QueryRowCtx(ctx, v, query, primary)
 }
 
 func (m *defaultIngestRunModel) tableName() string {

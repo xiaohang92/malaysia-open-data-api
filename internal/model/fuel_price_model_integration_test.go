@@ -14,8 +14,19 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/zeromicro/go-zero/core/stores/cache"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
+
+func integrationCache(t *testing.T) cache.CacheConf {
+	t.Helper()
+	host := os.Getenv("MYDATA_TEST_REDIS_ADDR")
+	if host == "" {
+		t.Fatal("MYDATA_TEST_REDIS_ADDR must point to a dedicated test Redis")
+	}
+	return cache.CacheConf{{RedisConf: redis.RedisConf{Host: host, Type: "node", NonBlock: true}, Weight: 100}}
+}
 
 func newIntegrationFuelPriceModel(t *testing.T) FuelPriceModel {
 	t.Helper()
@@ -24,6 +35,7 @@ func newIntegrationFuelPriceModel(t *testing.T) FuelPriceModel {
 	if dsn == "" {
 		t.Skip("MYDATA_TEST_DSN is not set")
 	}
+	cacheConf := integrationCache(t)
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
 		t.Fatalf("parse MYDATA_TEST_DSN: %v", err)
@@ -80,7 +92,7 @@ func newIntegrationFuelPriceModel(t *testing.T) FuelPriceModel {
 	if _, err := db.ExecContext(ctx, string(schema)); err != nil {
 		t.Fatalf("apply sql/001_init.sql: %v", err)
 	}
-	return NewFuelPriceModel(sqlx.NewSqlConnFromDB(db))
+	return NewFuelPriceModel(sqlx.NewSqlConnFromDB(db), cacheConf)
 }
 
 func integrationDate(t *testing.T, value string) time.Time {
@@ -173,7 +185,7 @@ func TestApplyIngestIsAtomic(t *testing.T) {
 		t.Fatalf("open MySQL connection: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	ingestModel := NewIngestRunModel(sqlx.NewSqlConnFromDB(db))
+	ingestModel := NewIngestRunModel(sqlx.NewSqlConnFromDB(db), integrationCache(t))
 	ctx := context.Background()
 
 	date := integrationDate(t, "1999-01-01")
@@ -183,8 +195,8 @@ func TestApplyIngestIsAtomic(t *testing.T) {
 	if err := priceModel.ApplyIngest(ctx, []FuelPrice{row}, run); err != nil {
 		t.Fatalf("ApplyIngest success: %v", err)
 	}
-	if _, err := priceModel.FindOneByEffectiveDateSeriesTypeFuelCode(ctx, date, row.SeriesType, row.FuelCode); err != nil {
-		t.Fatalf("read committed fuel price: %v", err)
+	if rows, err := priceModel.ListByDate(ctx, date, row.SeriesType, []string{row.FuelCode}); err != nil || len(rows) != 1 {
+		t.Fatalf("read committed fuel price: %v, %v", rows, err)
 	}
 	committedRun, err := ingestModel.LatestForDataset(ctx, "fuelprice")
 	if err != nil {
@@ -201,8 +213,8 @@ func TestApplyIngestIsAtomic(t *testing.T) {
 	if err := priceModel.ApplyIngest(ctx, []FuelPrice{rollbackRow}, rollbackRun); err == nil {
 		t.Fatal("ApplyIngest with rejected ingest_run insert succeeded, want transaction failure")
 	}
-	if _, err := priceModel.FindOneByEffectiveDateSeriesTypeFuelCode(ctx, rollbackDate, rollbackRow.SeriesType, rollbackRow.FuelCode); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("fuel price after rollback error = %v, want ErrNotFound", err)
+	if rows, err := priceModel.ListByDate(ctx, rollbackDate, rollbackRow.SeriesType, []string{rollbackRow.FuelCode}); err != nil || len(rows) != 0 {
+		t.Fatalf("fuel price after rollback = %v, %v, want no rows", rows, err)
 	}
 	latest, err := ingestModel.LatestForDataset(ctx, "fuelprice")
 	if err != nil || latest.Id != committedRun.Id {

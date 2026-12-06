@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/zeromicro/go-zero/core/stores/builder"
+	"github.com/zeromicro/go-zero/core/stores/cache"
+	"github.com/zeromicro/go-zero/core/stores/sqlc"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/core/stringx"
 )
@@ -21,6 +23,9 @@ var (
 	fuelPriceRows                = strings.Join(fuelPriceFieldNames, ",")
 	fuelPriceRowsExpectAutoSet   = strings.Join(stringx.Remove(fuelPriceFieldNames, "`id`", "`create_at`", "`create_time`", "`created_at`", "`update_at`", "`update_time`", "`updated_at`"), ",")
 	fuelPriceRowsWithPlaceHolder = strings.Join(stringx.Remove(fuelPriceFieldNames, "`id`", "`create_at`", "`create_time`", "`created_at`", "`update_at`", "`update_time`", "`updated_at`"), "=?,") + "=?"
+
+	cacheFuelPriceIdPrefix                              = "cache:fuelPrice:id:"
+	cacheFuelPriceEffectiveDateSeriesTypeFuelCodePrefix = "cache:fuelPrice:effectiveDate:seriesType:fuelCode:"
 )
 
 type (
@@ -33,7 +38,7 @@ type (
 	}
 
 	defaultFuelPriceModel struct {
-		conn  sqlx.SqlConn
+		sqlc.CachedConn
 		table string
 	}
 
@@ -48,27 +53,39 @@ type (
 	}
 )
 
-func newFuelPriceModel(conn sqlx.SqlConn) *defaultFuelPriceModel {
+func newFuelPriceModel(conn sqlx.SqlConn, c cache.CacheConf, opts ...cache.Option) *defaultFuelPriceModel {
 	return &defaultFuelPriceModel{
-		conn:  conn,
-		table: "`fuel_price`",
+		CachedConn: sqlc.NewConn(conn, c, opts...),
+		table:      "`fuel_price`",
 	}
 }
 
 func (m *defaultFuelPriceModel) Delete(ctx context.Context, id uint64) error {
-	query := fmt.Sprintf("delete from %s where `id` = ?", m.table)
-	_, err := m.conn.ExecCtx(ctx, query, id)
+	data, err := m.FindOne(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	fuelPriceEffectiveDateSeriesTypeFuelCodeKey := fmt.Sprintf("%s%v:%v:%v", cacheFuelPriceEffectiveDateSeriesTypeFuelCodePrefix, data.EffectiveDate, data.SeriesType, data.FuelCode)
+	fuelPriceIdKey := fmt.Sprintf("%s%v", cacheFuelPriceIdPrefix, id)
+	_, err = m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("delete from %s where `id` = ?", m.table)
+		return conn.ExecCtx(ctx, query, id)
+	}, fuelPriceEffectiveDateSeriesTypeFuelCodeKey, fuelPriceIdKey)
 	return err
 }
 
 func (m *defaultFuelPriceModel) FindOne(ctx context.Context, id uint64) (*FuelPrice, error) {
-	query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", fuelPriceRows, m.table)
+	fuelPriceIdKey := fmt.Sprintf("%s%v", cacheFuelPriceIdPrefix, id)
 	var resp FuelPrice
-	err := m.conn.QueryRowCtx(ctx, &resp, query, id)
+	err := m.QueryRowCtx(ctx, &resp, fuelPriceIdKey, func(ctx context.Context, conn sqlx.SqlConn, v any) error {
+		query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", fuelPriceRows, m.table)
+		return conn.QueryRowCtx(ctx, v, query, id)
+	})
 	switch err {
 	case nil:
 		return &resp, nil
-	case sqlx.ErrNotFound:
+	case sqlc.ErrNotFound:
 		return nil, ErrNotFound
 	default:
 		return nil, err
@@ -76,13 +93,19 @@ func (m *defaultFuelPriceModel) FindOne(ctx context.Context, id uint64) (*FuelPr
 }
 
 func (m *defaultFuelPriceModel) FindOneByEffectiveDateSeriesTypeFuelCode(ctx context.Context, effectiveDate time.Time, seriesType string, fuelCode string) (*FuelPrice, error) {
+	fuelPriceEffectiveDateSeriesTypeFuelCodeKey := fmt.Sprintf("%s%v:%v:%v", cacheFuelPriceEffectiveDateSeriesTypeFuelCodePrefix, effectiveDate, seriesType, fuelCode)
 	var resp FuelPrice
-	query := fmt.Sprintf("select %s from %s where `effective_date` = ? and `series_type` = ? and `fuel_code` = ? limit 1", fuelPriceRows, m.table)
-	err := m.conn.QueryRowCtx(ctx, &resp, query, effectiveDate, seriesType, fuelCode)
+	err := m.QueryRowIndexCtx(ctx, &resp, fuelPriceEffectiveDateSeriesTypeFuelCodeKey, m.formatPrimary, func(ctx context.Context, conn sqlx.SqlConn, v any) (i any, e error) {
+		query := fmt.Sprintf("select %s from %s where `effective_date` = ? and `series_type` = ? and `fuel_code` = ? limit 1", fuelPriceRows, m.table)
+		if err := conn.QueryRowCtx(ctx, &resp, query, effectiveDate, seriesType, fuelCode); err != nil {
+			return nil, err
+		}
+		return resp.Id, nil
+	}, m.queryPrimary)
 	switch err {
 	case nil:
 		return &resp, nil
-	case sqlx.ErrNotFound:
+	case sqlc.ErrNotFound:
 		return nil, ErrNotFound
 	default:
 		return nil, err
@@ -90,15 +113,37 @@ func (m *defaultFuelPriceModel) FindOneByEffectiveDateSeriesTypeFuelCode(ctx con
 }
 
 func (m *defaultFuelPriceModel) Insert(ctx context.Context, data *FuelPrice) (sql.Result, error) {
-	query := fmt.Sprintf("insert into %s (%s) values (?, ?, ?, ?)", m.table, fuelPriceRowsExpectAutoSet)
-	ret, err := m.conn.ExecCtx(ctx, query, data.EffectiveDate, data.SeriesType, data.FuelCode, data.ValueRm)
+	fuelPriceEffectiveDateSeriesTypeFuelCodeKey := fmt.Sprintf("%s%v:%v:%v", cacheFuelPriceEffectiveDateSeriesTypeFuelCodePrefix, data.EffectiveDate, data.SeriesType, data.FuelCode)
+	fuelPriceIdKey := fmt.Sprintf("%s%v", cacheFuelPriceIdPrefix, data.Id)
+	ret, err := m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("insert into %s (%s) values (?, ?, ?, ?)", m.table, fuelPriceRowsExpectAutoSet)
+		return conn.ExecCtx(ctx, query, data.EffectiveDate, data.SeriesType, data.FuelCode, data.ValueRm)
+	}, fuelPriceEffectiveDateSeriesTypeFuelCodeKey, fuelPriceIdKey)
 	return ret, err
 }
 
 func (m *defaultFuelPriceModel) Update(ctx context.Context, newData *FuelPrice) error {
-	query := fmt.Sprintf("update %s set %s where `id` = ?", m.table, fuelPriceRowsWithPlaceHolder)
-	_, err := m.conn.ExecCtx(ctx, query, newData.EffectiveDate, newData.SeriesType, newData.FuelCode, newData.ValueRm, newData.Id)
+	data, err := m.FindOne(ctx, newData.Id)
+	if err != nil {
+		return err
+	}
+
+	fuelPriceEffectiveDateSeriesTypeFuelCodeKey := fmt.Sprintf("%s%v:%v:%v", cacheFuelPriceEffectiveDateSeriesTypeFuelCodePrefix, data.EffectiveDate, data.SeriesType, data.FuelCode)
+	fuelPriceIdKey := fmt.Sprintf("%s%v", cacheFuelPriceIdPrefix, data.Id)
+	_, err = m.ExecCtx(ctx, func(ctx context.Context, conn sqlx.SqlConn) (result sql.Result, err error) {
+		query := fmt.Sprintf("update %s set %s where `id` = ?", m.table, fuelPriceRowsWithPlaceHolder)
+		return conn.ExecCtx(ctx, query, newData.EffectiveDate, newData.SeriesType, newData.FuelCode, newData.ValueRm, newData.Id)
+	}, fuelPriceEffectiveDateSeriesTypeFuelCodeKey, fuelPriceIdKey)
 	return err
+}
+
+func (m *defaultFuelPriceModel) formatPrimary(primary any) string {
+	return fmt.Sprintf("%s%v", cacheFuelPriceIdPrefix, primary)
+}
+
+func (m *defaultFuelPriceModel) queryPrimary(ctx context.Context, conn sqlx.SqlConn, v, primary any) error {
+	query := fmt.Sprintf("select %s from %s where `id` = ? limit 1", fuelPriceRows, m.table)
+	return conn.QueryRowCtx(ctx, v, query, primary)
 }
 
 func (m *defaultFuelPriceModel) tableName() string {
