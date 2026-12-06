@@ -34,6 +34,13 @@ CURRENT_STAGE: 1
 4. `go vet ./... && go test ./...` 通过，且**不联网**。
 5. 把 `Ingest.Fuelprice.URL` 指到不可达地址：服务照常提供旧数据；把 `StaleAfterHours` 调小后 `/v1/health` 显示 `stale=true`。
 
+**2026-12-06 验收记录（隔离 MySQL 8.4.13）**
+
+- 官方 CSV 有 4,468 个非空价格单元格，空库首跑插入 4,468 行。再次启动收到 HTTP 304，记录为 `unchanged`，价格表内容不变。
+- 导入 `synthetic_revised.csv` 后，更新 1 行、插入 0 行、31 行不变。CSV 未包含的 4,436 行仍保留。
+- 4 个接口返回 HTTP 200，覆盖了最新价去重和排序、历史分页和空结果，以及非法参数的 HTTP 400（`40001`、`40002`）。修复后通过 HTTP handler 测试确认 `/v1/fuel/codes` 无需数据库，`meta` 只返回署名与许可。
+- `make test` 和 `make test-integration` 通过。上游不可达时仍可读取已有价格。将阈值设为 1 小时，并在隔离库中把最后成功时间回拨 2 小时后，`/v1/health` 返回 HTTP 200、`status=degraded`、`stale=true`。
+
 **会学到**：goctl api / model、`.api` 语法与 tag 校验、`ServiceContext`、`conf.MustLoad`、`logx`、`ServiceGroup`、`sqlx.TransactCtx`、错误处理。
 **规模视角**：07 §3（为什么数据这么小却要设计缓存）、07 §10 阶段对照表。
 **不做**：缓存、鉴权、限流、RPC、多数据集。
