@@ -14,16 +14,14 @@ import (
 )
 
 func TestFuelCodesLogic(t *testing.T) {
-	prices, runs := newLogicModels()
-	ctx := &svc.ServiceContext{FuelPriceModel: prices, IngestRunModel: runs}
-	resp, err := NewFuelCodesLogic(context.Background(), ctx).FuelCodes()
+	resp, err := NewFuelCodesLogic(context.Background(), &svc.ServiceContext{}).FuelCodes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(resp.Items) != 8 || resp.Items[0].Code != "ron95" || resp.Items[0].Unit != "RM/litre" {
 		t.Errorf("items = %+v", resp.Items)
 	}
-	if resp.Meta.Source != fuelpriceSource || resp.Meta.License != fuelpriceLicense || resp.Meta.DataAsOf != "1999-01-04" || resp.Meta.IngestedAt != "1999-01-04T03:00:00Z" {
+	if resp.Meta.Source != fuelpriceSource || resp.Meta.License != fuelpriceLicense {
 		t.Errorf("meta = %+v", resp.Meta)
 	}
 }

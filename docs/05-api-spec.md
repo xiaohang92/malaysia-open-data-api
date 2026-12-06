@@ -23,7 +23,7 @@
 
 ### GET /v1/fuel/codes
 
-返回 01 §2.1 的白名单（静态，不查库）。
+返回 01 §2.1 的白名单（静态，不查库），`meta` 只包含 `source` 和 `license`。
 
 ```json
 {
@@ -33,8 +33,7 @@
     { "code": "diesel_eastmsia", "label": "Diesel (East Malaysia)", "unit": "RM/litre", "available_from": "2017-03-30",
       "note": "Meaning changed on 2024-06-10 and 2026-07-01, see docs" }
   ],
-  "meta": { "source": "Ministry of Finance, Malaysia via data.gov.my", "license": "CC BY 4.0",
-            "data_as_of": "2026-11-26", "ingested_at": "2026-11-28T01:35:02Z" }
+  "meta": { "source": "Ministry of Finance, Malaysia via data.gov.my", "license": "CC BY 4.0" }
 }
 ```
 

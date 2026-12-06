@@ -15,26 +15,21 @@ import (
 
 type FuelCodesLogic struct {
 	logx.Logger
-	ctx    context.Context
-	svcCtx *svc.ServiceContext
 }
 
 // 油品代码目录
-func NewFuelCodesLogic(ctx context.Context, svcCtx *svc.ServiceContext) *FuelCodesLogic {
+func NewFuelCodesLogic(ctx context.Context, _ *svc.ServiceContext) *FuelCodesLogic {
 	return &FuelCodesLogic{
 		Logger: logx.WithContext(ctx),
-		ctx:    ctx,
-		svcCtx: svcCtx,
 	}
 }
 
 func (l *FuelCodesLogic) FuelCodes() (resp *types.FuelCodesResp, err error) {
-	meta, err := fuelMeta(l.ctx, l.svcCtx)
-	if err != nil {
-		return nil, err
-	}
 	items := domain.FuelCodes()
-	resp = &types.FuelCodesResp{Items: make([]types.FuelCode, 0, len(items)), Meta: meta}
+	resp = &types.FuelCodesResp{
+		Items: make([]types.FuelCode, 0, len(items)),
+		Meta:  types.FuelCodesMeta{Source: fuelpriceSource, License: fuelpriceLicense},
+	}
 	for _, item := range items {
 		resp.Items = append(resp.Items, types.FuelCode{
 			Code: item.Code, Label: item.Label, Unit: "RM/litre",

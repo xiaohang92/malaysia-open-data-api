@@ -18,6 +18,10 @@ type (
 		IngestedAt string `json:"ingested_at"` // 最近一次 success/unchanged 运行的完成时间，RFC3339 UTC（R6）
 	}
 	// ---------- 燃油价 ----------
+	FuelCodesMeta {
+		Source  string `json:"source"` // 署名（R9）
+		License string `json:"license"` // 如 CC BY 4.0
+	}
 	FuelCode {
 		Code          string `json:"code"`
 		Label         string `json:"label"`
@@ -26,8 +30,8 @@ type (
 		Note          string `json:"note,omitempty"` // 含义变化等（R8）
 	}
 	FuelCodesResp {
-		Items []FuelCode `json:"items"`
-		Meta  Meta       `json:"meta"`
+		Items []FuelCode    `json:"items"`
+		Meta  FuelCodesMeta `json:"meta"`
 	}
 	FuelLatestReq {
 		Fuel   string `form:"fuel,optional"` // 逗号分隔的 fuel_code；省略 = 全部（R7）

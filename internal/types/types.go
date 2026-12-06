@@ -19,9 +19,14 @@ type FuelCode struct {
 	Note          string `json:"note,omitempty"` // 含义变化等（R8）
 }
 
+type FuelCodesMeta struct {
+	Source  string `json:"source"`  // 署名（R9）
+	License string `json:"license"` // 如 CC BY 4.0
+}
+
 type FuelCodesResp struct {
-	Items []FuelCode `json:"items"`
-	Meta  Meta       `json:"meta"`
+	Items []FuelCode    `json:"items"`
+	Meta  FuelCodesMeta `json:"meta"`
 }
 
 type FuelHistoryItem struct {
